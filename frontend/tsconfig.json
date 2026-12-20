@@ -1,0 +1,10 @@
+{
+  "extends": "./.nuxt/tsconfig.json",
+  // Nuxt's generated config globs the whole project, which would pull in the
+  // check-*.ts scripts. Those run under `node --experimental-strip-types`
+  // (npm run check), not through Nuxt, so they use node: builtins the app's
+  // browser-facing config does not declare. Excluding them keeps `nuxt
+  // typecheck` about the app. Note: .nuxt itself must stay included — that is
+  // where the auto-import declarations live.
+  "exclude": ["scripts", "node_modules", ".output", "dist", ".data"]
+}

@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS webauthn_credentials CASCADE;
+DROP TABLE IF EXISTS users CASCADE;

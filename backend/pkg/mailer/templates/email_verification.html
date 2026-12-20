@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html>
+<body>
+    <h2>Xin chào / Hello {{.Username}},</h2>
+    <p>Cảm ơn bạn đã đăng ký tài khoản tại {{.SiteName}}. Vui lòng nhấn vào liên kết bên dưới để kích hoạt tài khoản của bạn:</p>
+    <p>Thank you for registering at {{.SiteName}}. Please click the link below to activate your account:</p>
+    <p><a href="{{.ActionURL}}">{{.ActionURL}}</a></p>
+    <p>Liên kết này sẽ hết hạn sau / This link will expire in: {{.ExpiresIn}}</p>
+    <p>Trân trọng / Best regards,<br>{{.SiteName}} Team</p>
+</body>
+</html>

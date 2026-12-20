@@ -1,0 +1,14 @@
+ALTER TABLE submissions DROP CONSTRAINT IF EXISTS fk_submissions_contest;
+ALTER TABLE users DROP CONSTRAINT IF EXISTS fk_users_current_contest;
+DROP TABLE IF EXISTS ratings CASCADE;
+DROP TABLE IF EXISTS contest_tag_mappings CASCADE;
+DROP TABLE IF EXISTS contest_organizations CASCADE;
+DROP TABLE IF EXISTS contest_announcements CASCADE;
+DROP TABLE IF EXISTS contest_submissions CASCADE;
+DROP TABLE IF EXISTS contest_participations CASCADE;
+DROP TABLE IF EXISTS contest_problems CASCADE;
+DROP TABLE IF EXISTS contest_testers CASCADE;
+DROP TABLE IF EXISTS contest_curators CASCADE;
+DROP TABLE IF EXISTS contest_authors CASCADE;
+DROP TABLE IF EXISTS contests CASCADE;
+DROP TABLE IF EXISTS contest_tags CASCADE;

@@ -1,0 +1,32 @@
+{
+  "name": "judge-me-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "npm run style && nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "style": "node scripts/build-style.mjs",
+    "postinstall": "nuxt prepare && node scripts/build-style.mjs",
+    "typecheck": "nuxt typecheck",
+    "check": "node --experimental-strip-types scripts/check-gravatar.ts && node --experimental-strip-types scripts/check-rating.ts && node --experimental-strip-types scripts/check-submission.ts && node --experimental-strip-types scripts/check-activity.ts",
+    "verify:ui": "node scripts/verify-ui.mjs"
+  },
+  "dependencies": {
+    "@nuxt/ui": "^4.10.0",
+    "ace-builds": "^1.43.0",
+    "markdown-it": "^14.1.0",
+    "nuxt": "^4.5.1",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@iconify-json/heroicons": "^1.2.3",
+    "@iconify-json/lucide": "^1.2.121",
+    "@types/markdown-it": "^14.1.2",
+    "sass": "^1.83.0",
+    "typescript": "^5.7.0",
+    "vue-tsc": "^3.1.1"
+  }
+}

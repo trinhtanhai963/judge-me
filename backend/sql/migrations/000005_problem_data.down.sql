@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS problem_test_cases CASCADE;
+DROP TABLE IF EXISTS problem_data CASCADE;

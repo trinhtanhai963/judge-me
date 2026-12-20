@@ -1,0 +1,15 @@
+DROP TABLE IF EXISTS solution_authors CASCADE;
+DROP TABLE IF EXISTS solutions CASCADE;
+DROP TABLE IF EXISTS problem_clarifications CASCADE;
+DROP TABLE IF EXISTS problem_translations CASCADE;
+DROP TABLE IF EXISTS language_limits CASCADE;
+DROP TABLE IF EXISTS problem_banned_users CASCADE;
+DROP TABLE IF EXISTS problem_allowed_languages CASCADE;
+DROP TABLE IF EXISTS problem_type_mappings CASCADE;
+DROP TABLE IF EXISTS problem_testers CASCADE;
+DROP TABLE IF EXISTS problem_curators CASCADE;
+DROP TABLE IF EXISTS problem_authors CASCADE;
+DROP TABLE IF EXISTS problems CASCADE;
+DROP TABLE IF EXISTS licenses CASCADE;
+DROP TABLE IF EXISTS problem_types CASCADE;
+DROP TABLE IF EXISTS problem_groups CASCADE;

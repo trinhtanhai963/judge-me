@@ -1,0 +1,56 @@
+# Local development stack for the Go backend in backend/.
+#
+# Credentials deliberately match the defaults in backend/pkg/config/config.go,
+# so `go run ./cmd/api` works with no environment at all. The older
+# docker/DB/docker-compose.yaml used a different user/password and silently
+# broke that; prefer this file.
+#
+#   docker compose up -d      # start
+#   docker compose down       # stop, keep data
+#   docker compose down -v    # stop and wipe the database
+
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: vnoj
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # The API exits if it cannot ping the database, so dependents wait for a
+    # real readiness signal rather than just "container started".
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vnoj"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672" # management UI: guest / guest
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  pgdata:
+  rabbitdata:

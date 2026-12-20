@@ -1,0 +1,5 @@
+ALTER TABLE judge_problems DROP CONSTRAINT IF EXISTS fk_judge_problems_problem;
+DROP TABLE IF EXISTS user_badges CASCADE;
+DROP TABLE IF EXISTS badges CASCADE;
+DROP TABLE IF EXISTS navigation_bars CASCADE;
+DROP TABLE IF EXISTS misc_configs CASCADE;

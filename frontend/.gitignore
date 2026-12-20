@@ -1,0 +1,14 @@
+node_modules/
+.nuxt/
+.output/
+.data/
+dist/
+*.log
+.env
+
+# Compiled from ../vnoj/resources by scripts/build-style.mjs.
+# Committed so clean Git checkouts and Docker builds work without vnoj/.
+# Regenerate with `npm run style` when vnoj/resources changes.
+
+# HTML snapshots from `npm run verify:ui`
+.verify/

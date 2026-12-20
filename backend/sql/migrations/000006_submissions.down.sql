@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS submission_test_cases CASCADE;
+DROP TABLE IF EXISTS submission_sources CASCADE;
+DROP TABLE IF EXISTS submissions CASCADE;

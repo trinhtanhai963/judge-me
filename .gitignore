@@ -1,0 +1,82 @@
+# ==========================================
+# Các thư mục loại trừ theo yêu cầu
+# ==========================================
+.cache/
+.agent/
+docker/
+input/
+output/
+scraper/
+OJ_agent/
+vnoj/
+
+# ==========================================
+# Bảo mật & Cấu hình môi trường (Secrets / ENV)
+# ==========================================
+.env
+.env.*
+*.env
+!.env.example
+!.env.prod.example
+*.pem
+*.key
+
+# ==========================================
+# Dữ liệu dump database & file cá nhân
+# ==========================================
+*vnoj*data*.json
+*.dump
+*.sql.gz
+*.jsonl
+steps.txt
+
+# ==========================================
+# Binary & Executables
+# ==========================================
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# ==========================================
+# Backend (Go)
+# ==========================================
+backend/data/
+backend/bin/
+*.log
+
+# ==========================================
+# Frontend (Nuxt / Node)
+# ==========================================
+node_modules/
+frontend/node_modules/
+frontend/.nuxt/
+frontend/.output/
+frontend/.verify/
+frontend/_probe*
+frontend/test_mj.html
+# frontend/public/static/ is tracked so clean Git checkouts and Docker builds work without vnoj/.
+
+# ==========================================
+# Rust Judge
+# ==========================================
+judge/target/
+
+# ==========================================
+# Benchmark runtime & build artifacts
+# ==========================================
+bench/
+**/__pycache__/
+*.pyc
+
+# ==========================================
+# Hệ điều hành & Editor
+# ==========================================
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
