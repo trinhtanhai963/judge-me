@@ -57,8 +57,6 @@ services:
   api:
     image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
-    ports:
-      - "${BRIDGE_BIND:-127.0.0.1}:${BRIDGE_PORT:-1506}:1506"
     environment:
       APP_ENV: production
       DB_HOST: db
@@ -107,8 +105,6 @@ services:
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
-    ports:
-      - "${PUBLIC_PORT:-80}:80"
     configs:
       - source: nginx_conf
         target: /etc/nginx/conf.d/default.conf
@@ -142,3 +138,7 @@ configs:
         location ~ ^/(api/|s/|health$|sitemap\.xml$|rss\.xml$) { proxy_pass http://api:8080; proxy_read_timeout 120s; }
         location / { proxy_pass http://frontend:3000; }
       }
+
+networks:
+  default:
+    name: ${DOCKER_NETWORK:-judge-me-net}

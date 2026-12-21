@@ -3,7 +3,6 @@ services:
     image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-judge:${IMAGE_TAG:-latest}
     restart: unless-stopped
     privileged: true
-    network_mode: host
     environment:
       JUDGE_SANDBOX: isolate
       PROBLEM_ROOT: /problems
@@ -16,4 +15,9 @@ services:
       JUDGE_WORKER_KEYS: ${JUDGE_WORKER_KEYS:-}
     volumes:
       - ${PROBLEMS_DIR:-/opt/judge-me/problems}:/problems:ro
-    command: ["--host", "${BRIDGE_HOST:-127.0.0.1}", "--port", "${BRIDGE_PORT:-1506}"]
+    command: ["--host", "${BRIDGE_HOST:-api}", "--port", "${BRIDGE_PORT:-1506}"]
+
+networks:
+  default:
+    external: true
+    name: ${DOCKER_NETWORK:-judge-me-net}
