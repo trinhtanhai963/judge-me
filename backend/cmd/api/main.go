@@ -710,6 +710,7 @@ func main() {
 	problems.Post("/:code/testdata", authn.RequireAuth(), permMW.RequireProblemEditor(), problemHandler.UploadTestData)
 	problems.Post("/:code/testdata/sync-init", authn.RequireAuth(), permMW.RequireProblemEditor(), problemHandler.SyncInitYML)
 	problems.Put("/:code/testdata/config", authn.RequireAuth(), permMW.RequireProblemEditor(), problemHandler.UpdateTestDataConfig)
+	problems.Put("/:code/testdata/cases", authn.RequireAuth(), permMW.RequireProblemEditor(), problemHandler.ReplaceTestCases)
 	problems.Delete("/:code/testdata/files/*", authn.RequireAuth(), permMW.RequireProblemEditor(), problemHandler.DeleteTestDataFile)
 	problems.Post("/:code/testcases", authn.RequireAuth(), permMW.RequireProblemEditor(), problemHandler.CreateTestCase)
 	problems.Put("/:code/testdata/:id", authn.RequireAuth(), permMW.RequireProblemEditor(), problemHandler.UpdateTestCase)

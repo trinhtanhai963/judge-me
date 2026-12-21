@@ -951,6 +951,87 @@ func (h *ProblemHandler) DeleteTestCase(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"message": "test case deleted"})
 }
 
+// ReplaceTestCases replaces all test case metadata rows for a problem in order.
+// PUT /api/v1/problems/:code/testdata/cases
+func (h *ProblemHandler) ReplaceTestCases(c *fiber.Ctx) error {
+	problem, err := h.repo.GetProblemByCode(c.Context(), c.Params("code"))
+	if err != nil {
+		return fiber.NewError(fiber.StatusNotFound, "problem not found")
+	}
+
+	var req struct {
+		TestCases []testCaseRequest `json:"test_cases"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid request body")
+	}
+	if len(req.TestCases) > 500 {
+		return fiber.NewError(fiber.StatusBadRequest, "too many test cases (max 500)")
+	}
+	for _, tc := range req.TestCases {
+		if err := tc.validate(); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		}
+	}
+
+	dataID, err := h.ensureProblemData(c, problem.ID)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "failed to prepare problem data")
+	}
+
+	runReplace := func(q *repositories.Queries) ([]repositories.ProblemTestCase, error) {
+		if err := q.DeleteProblemTestCasesByProblem(c.Context(), ptrInt32(problem.ID)); err != nil {
+			return nil, err
+		}
+		created := make([]repositories.ProblemTestCase, 0, len(req.TestCases))
+		for i, item := range req.TestCases {
+			tc, err := q.CreateProblemTestCase(c.Context(), repositories.CreateProblemTestCaseParams{
+				ProblemDataID: dataID,
+				Order:         int32(i),
+				Type:          nullStringOr(item.Type, "C"),
+				InputFile:     nullStringOr(item.InputFile, ""),
+				OutputFile:    nullStringOr(item.OutputFile, ""),
+				Points:        ptrFloat64(item.Points),
+				IsPretest:     ptrBool(item.IsPretest),
+				OutputPrefix:  item.OutputPrefix,
+				OutputLimit:   item.OutputLimit,
+				Checker:       nullStringOr(item.Checker, ""),
+				CheckerArgs:   nullStringOr(item.CheckerArgs, ""),
+				GeneratorArgs: nullStringOr(item.GeneratorArgs, ""),
+			})
+			if err != nil {
+				return nil, err
+			}
+			created = append(created, tc)
+		}
+		return created, nil
+	}
+
+	var created []repositories.ProblemTestCase
+	if h.quotaDB != nil {
+		tx, err := h.quotaDB.BeginTx(c.Context(), nil)
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "failed to start transaction")
+		}
+		defer tx.Rollback()
+		created, err = runReplace(h.repo.WithTx(tx))
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "failed to replace test cases")
+		}
+		if err := tx.Commit(); err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "failed to commit test cases")
+		}
+	} else {
+		created, err = runReplace(h.repo)
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "failed to replace test cases")
+		}
+	}
+
+	_, _ = h.syncInitYML(c.Context(), problem)
+	return c.JSON(fiber.Map{"test_cases": created})
+}
+
 // SyncInitYML regenerates init.yml from database problem_data and test cases.
 // POST /api/v1/problems/:code/testdata/sync-init
 func (h *ProblemHandler) SyncInitYML(c *fiber.Ctx) error {

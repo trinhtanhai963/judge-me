@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ProblemData, ProblemDetailResponse, ProblemTestCase, ProblemTestDataResponse } from '~/types/api'
+import { autoPairTestCases, guessCompanionFile, readZipFileNames } from '~/utils/testdataAutoFill'
 
 const route = useRoute()
 const api = useApi()
@@ -7,6 +8,21 @@ const toast = useToast()
 const code = String(route.params.code)
 
 useHead({ title: `Test data · ${code}` })
+
+interface EditableRow {
+  uid: number
+  type: 'C' | 'S' | 'E'
+  input_file: string
+  output_file: string
+  points: number
+  is_pretest: boolean
+  output_prefix: number | null
+  output_limit: number | null
+  checker: string
+  checker_args: string
+  generator_args: string
+  markedDelete: boolean
+}
 
 const checkerOptions = [
   { value: 'standard', label: 'Standard' },
@@ -53,6 +69,19 @@ const config = reactive({
   precision: 6,
 })
 
+const ioMethod = ref<'standard' | 'file'>('standard')
+const ioInputFile = ref('')
+const ioOutputFile = ref('')
+
+function parseJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
 function hydrateConfig(problemData: ProblemData | undefined) {
   if (!problemData) return
   Object.assign(config, {
@@ -71,96 +100,38 @@ function hydrateConfig(problemData: ProblemData | undefined) {
     nobigmath: problemData.nobigmath ?? false,
     precision: problemData.precision ?? 6,
   })
+  const parsedArgs = parseJsonObject(config.grader_args)
+  ioMethod.value = parsedArgs.io_method === 'file' ? 'file' : 'standard'
+  ioInputFile.value = typeof parsedArgs.io_input_file === 'string' ? parsedArgs.io_input_file : ''
+  ioOutputFile.value = typeof parsedArgs.io_output_file === 'string' ? parsedArgs.io_output_file : ''
 }
 
-hydrateConfig(data.value?.testdata.problem_data)
-
-const testCases = computed(() => [...(data.value?.testdata.test_cases || [])].sort((left, right) => left.order - right.order))
-const files = computed(() => data.value?.testdata.files || [])
-const totalPoints = computed(() => testCases.value.reduce((total, testCase) => total + (testCase.points || 0), 0))
-const pretestCount = computed(() => testCases.value.filter(testCase => testCase.is_pretest).length)
-const casePage = ref(1)
-const casesPerPage = 25
-const casePageCount = computed(() => Math.max(1, Math.ceil(testCases.value.length / casesPerPage)))
-const pagedTestCases = computed(() => {
-  const start = (casePage.value - 1) * casesPerPage
-  return testCases.value.slice(start, start + casesPerPage)
-})
-
-watch(() => testCases.value.length, () => {
-  casePage.value = Math.min(casePage.value, casePageCount.value)
-})
-
-const isSavingConfig = ref(false)
-
-async function saveConfig() {
-  isSavingConfig.value = true
-  try {
-    const result = await api.put<{ problem_data: ProblemData }>(
-      `/problems/${encodeURIComponent(code)}/testdata/config`,
-      { ...config },
-    )
-    if (data.value) data.value.testdata.problem_data = result.problem_data
-    hydrateConfig(result.problem_data)
-    toast.add({ title: 'Đã lưu cấu hình chấm', color: 'success' })
-  } catch (caught: unknown) {
-    toast.add({ title: 'Không thể lưu cấu hình', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
-  } finally {
-    isSavingConfig.value = false
+function syncIoArgsIntoGraderArgs() {
+  if (config.grader !== 'standard') return
+  const current = parseJsonObject(config.grader_args)
+  if (ioMethod.value === 'standard') {
+    delete current.io_method
+    delete current.io_input_file
+    delete current.io_output_file
+    config.grader_args = Object.keys(current).length ? JSON.stringify(current) : ''
+  } else {
+    current.io_method = 'file'
+    if (ioInputFile.value.trim()) current.io_input_file = ioInputFile.value.trim()
+    else delete current.io_input_file
+    if (ioOutputFile.value.trim()) current.io_output_file = ioOutputFile.value.trim()
+    else delete current.io_output_file
+    config.grader_args = JSON.stringify(current)
   }
 }
 
-const fileInput = ref<HTMLInputElement | null>(null)
-const selectedFile = ref<File | null>(null)
-const dragActive = ref(false)
-const isUploading = ref(false)
+watch([ioMethod, ioInputFile, ioOutputFile, () => config.grader], syncIoArgsIntoGraderArgs)
 
-function selectFile(file: File | undefined) {
-  if (!file) return
-  if (file.size > 128 * 1024 * 1024) {
-    toast.add({ title: 'File quá lớn', description: 'Giới hạn tải lên là 128 MB.', color: 'warning' })
-    return
-  }
-  selectedFile.value = file
-}
-
-function onFileChange(event: Event) {
-  selectFile((event.target as HTMLInputElement).files?.[0])
-}
-
-function onDrop(event: DragEvent) {
-  dragActive.value = false
-  selectFile(event.dataTransfer?.files?.[0])
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
-async function uploadFile() {
-  if (!selectedFile.value) return
-  isUploading.value = true
-  try {
-    const form = new FormData()
-    form.append('file', selectedFile.value)
-    await api.upload(`/problems/${encodeURIComponent(code)}/testdata`, form)
-    toast.add({
-      title: selectedFile.value.name.toLowerCase().endsWith('.zip') ? 'Đã giải nén test data' : 'Đã tải file lên',
-      description: selectedFile.value.name,
-      color: 'success',
-    })
-    selectedFile.value = null
-    if (fileInput.value) fileInput.value.value = ''
-    await refresh()
-    hydrateConfig(data.value?.testdata.problem_data)
-  } catch (caught: unknown) {
-    toast.add({ title: 'Tải lên thất bại', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
-  } finally {
-    isUploading.value = false
-  }
-}
+let nextUid = 1
+const rows = ref<EditableRow[]>([])
+const previewFiles = ref<string[]>([])
+const pendingZipFile = ref<File | null>(null)
+const autoFillBanner = ref('')
+const autoFillFormat = ref('')
 
 function relativeFilePath(path: string) {
   const prefix = `${code}/`
@@ -171,100 +142,291 @@ function encodedFilePath(path: string) {
   return relativeFilePath(path).split('/').map(segment => encodeURIComponent(segment)).join('/')
 }
 
-async function deleteFile(path: string) {
-  if (!window.confirm(`Xóa file ${relativeFilePath(path)}?`)) return
-  try {
-    await api.del(`/problems/${encodeURIComponent(code)}/testdata/files/${encodedFilePath(path)}`)
-    toast.add({ title: 'Đã xóa file', description: relativeFilePath(path), color: 'success' })
-    await refresh()
-    hydrateConfig(data.value?.testdata.problem_data)
-  } catch (caught: unknown) {
-    toast.add({ title: 'Không thể xóa file', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
-  }
-}
-
-const caseModalOpen = ref(false)
-const editingCase = ref<ProblemTestCase | null>(null)
-const isSavingCase = ref(false)
-const caseForm = reactive({
-  order: 0,
-  type: 'C' as 'C' | 'S' | 'E',
-  input_file: '',
-  output_file: '',
-  points: 0,
-  is_pretest: false,
-  output_prefix: null as number | null,
-  output_limit: null as number | null,
-  checker: '',
-  checker_args: '',
-  generator_args: '',
+const serverFiles = computed(() => (data.value?.testdata.files || []).map(relativeFilePath))
+const availableFiles = computed(() => {
+  const set = new Set<string>([...serverFiles.value, ...previewFiles.value])
+  return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
 })
 
-function openNewCase() {
-  editingCase.value = null
-  Object.assign(caseForm, {
-    order: testCases.value.length ? Math.max(...testCases.value.map(testCase => testCase.order)) + 1 : 0,
+function hydrateRows(cases: ProblemTestCase[] | undefined) {
+  const sorted = [...(cases || [])].sort((a, b) => a.order - b.order)
+  rows.value = sorted.map(tc => ({
+    uid: nextUid++,
+    type: (tc.type === 'S' || tc.type === 'E' ? tc.type : 'C'),
+    input_file: tc.input_file || '',
+    output_file: tc.output_file || '',
+    points: tc.points ?? 0,
+    is_pretest: tc.is_pretest ?? false,
+    output_prefix: tc.output_prefix,
+    output_limit: tc.output_limit,
+    checker: tc.checker || '',
+    checker_args: tc.checker_args || '',
+    generator_args: tc.generator_args || '',
+    markedDelete: false,
+  }))
+}
+
+hydrateConfig(data.value?.testdata.problem_data)
+hydrateRows(data.value?.testdata.test_cases)
+
+// Track whether each row is inside an S..E batch (mirrors VNOJ handle_table_reorder).
+const rowInBatch = computed(() => {
+  const result: boolean[] = []
+  let inBatch = false
+  for (const row of rows.value) {
+    if (row.type === 'S') {
+      result.push(false)
+      inBatch = true
+    } else if (row.type === 'E') {
+      result.push(false)
+      inBatch = false
+    } else {
+      result.push(inBatch)
+    }
+  }
+  return result
+})
+
+const activeRowCount = computed(() => rows.value.filter(r => !r.markedDelete).length)
+const totalPoints = computed(() => {
+  let sum = 0
+  rows.value.forEach((row, idx) => {
+    if (row.markedDelete) return
+    if (row.type === 'S' || (row.type === 'C' && !rowInBatch.value[idx])) {
+      sum += Number(row.points) || 0
+    }
+  })
+  return Math.round(sum * 100) / 100
+})
+
+const allMarkedDelete = computed({
+  get: () => rows.value.length > 0 && rows.value.every(r => r.markedDelete),
+  set: (checked: boolean) => {
+    rows.value.forEach((r) => { r.markedDelete = checked })
+  },
+})
+
+function newEmptyRow(): EditableRow {
+  return {
+    uid: nextUid++,
     type: 'C',
     input_file: '',
     output_file: '',
-    points: 0,
+    points: 1,
     is_pretest: false,
     output_prefix: null,
     output_limit: null,
     checker: '',
     checker_args: '',
     generator_args: '',
-  })
-  caseModalOpen.value = true
-}
-
-function openEditCase(testCase: ProblemTestCase) {
-  editingCase.value = testCase
-  Object.assign(caseForm, {
-    order: testCase.order,
-    type: testCase.type || 'C',
-    input_file: testCase.input_file || '',
-    output_file: testCase.output_file || '',
-    points: testCase.points || 0,
-    is_pretest: testCase.is_pretest ?? false,
-    output_prefix: testCase.output_prefix,
-    output_limit: testCase.output_limit,
-    checker: testCase.checker || '',
-    checker_args: testCase.checker_args || '',
-    generator_args: testCase.generator_args || '',
-  })
-  caseModalOpen.value = true
-}
-
-async function saveCase() {
-  isSavingCase.value = true
-  try {
-    const body = { ...caseForm }
-    if (editingCase.value) {
-      await api.put(`/problems/${encodeURIComponent(code)}/testdata/${editingCase.value.id}`, body)
-    } else {
-      await api.post(`/problems/${encodeURIComponent(code)}/testcases`, body)
-    }
-    toast.add({ title: editingCase.value ? 'Đã cập nhật testcase' : 'Đã thêm testcase', color: 'success' })
-    caseModalOpen.value = false
-    await refresh()
-    hydrateConfig(data.value?.testdata.problem_data)
-  } catch (caught: unknown) {
-    toast.add({ title: 'Không thể lưu testcase', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
-  } finally {
-    isSavingCase.value = false
+    markedDelete: false,
   }
 }
 
-async function deleteCase(testCase: ProblemTestCase) {
-  if (!window.confirm(`Xóa testcase ở vị trí ${testCase.order}?`)) return
+function insertRowAt(index: number) {
+  if (rows.value.length >= 500) {
+    toast.add({ title: 'Tối đa 500 testcase', color: 'warning' })
+    return
+  }
+  rows.value.splice(index, 0, newEmptyRow())
+}
+
+function fileOptionsFor(currentValue: string) {
+  if (!currentValue || availableFiles.value.includes(currentValue)) {
+    return availableFiles.value
+  }
+  return [currentValue, ...availableFiles.value]
+}
+
+function onSelectFileField(row: EditableRow, field: 'input_file' | 'output_file') {
+  const other = field === 'input_file' ? 'output_file' : 'input_file'
+  if (row[other]) return
+  const target = field === 'input_file' ? 'output' : 'input'
+  const guessed = guessCompanionFile(row[field], target, availableFiles.value)
+  if (guessed) row[other] = guessed
+}
+
+// Drag-and-drop row reordering
+const dragIndex = ref<number | null>(null)
+const dragOverIndex = ref<number | null>(null)
+
+function onRowDragStart(index: number, event: DragEvent) {
+  dragIndex.value = index
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+  }
+}
+
+function onRowDrop(targetIndex: number) {
+  const from = dragIndex.value
+  dragIndex.value = null
+  dragOverIndex.value = null
+  if (from === null || from === targetIndex) return
+  const [moved] = rows.value.splice(from, 1)
+  if (!moved) return
+  rows.value.splice(targetIndex, 0, moved)
+}
+
+function onRowDragEnd() {
+  dragIndex.value = null
+  dragOverIndex.value = null
+}
+
+// ZIP selection & instant VNOJ auto-fill
+const zipInput = ref<HTMLInputElement | null>(null)
+
+async function onZipChange(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  if (file.size > 128 * 1024 * 1024) {
+    toast.add({ title: 'File quá lớn', description: 'Giới hạn tải lên là 128 MB.', color: 'warning' })
+    if (zipInput.value) zipInput.value.value = ''
+    return
+  }
+  pendingZipFile.value = file
   try {
-    await api.del(`/problems/${encodeURIComponent(code)}/testdata/${testCase.id}`)
-    toast.add({ title: 'Đã xóa testcase', color: 'success' })
+    const names = await readZipFileNames(file)
+    previewFiles.value = names
+    const paired = autoPairTestCases(names)
+    if (paired.ok) {
+      rows.value = paired.cases.map(tc => ({
+        uid: nextUid++,
+        type: tc.type,
+        input_file: tc.input_file,
+        output_file: tc.output_file,
+        points: tc.points,
+        is_pretest: tc.is_pretest,
+        output_prefix: null,
+        output_limit: null,
+        checker: '',
+        checker_args: '',
+        generator_args: '',
+        markedDelete: false,
+      }))
+      autoFillFormat.value = paired.format
+      autoFillBanner.value = `Đã tự động điền ${paired.cases.length} testcase (${paired.format}) từ ${file.name} và chưa được lưu! Chỉnh sửa bảng bên dưới nếu cần rồi bấm "Lưu lại".`
+    } else {
+      autoFillBanner.value = ''
+      toast.add({ title: 'Không thể tự động ghép testcase', description: paired.error, color: 'warning' })
+    }
+  } catch (caught: unknown) {
+    previewFiles.value = []
+    autoFillBanner.value = ''
+    toast.add({ title: 'Không thể đọc danh sách file trong ZIP', description: caught instanceof Error ? caught.message : undefined, color: 'warning' })
+  }
+}
+
+function autoFillFromExistingFiles() {
+  const paired = autoPairTestCases(availableFiles.value)
+  if (!paired.ok) {
+    toast.add({ title: 'Không thể tự động điền', description: paired.error, color: 'warning' })
+    return
+  }
+  rows.value = paired.cases.map(tc => ({
+    uid: nextUid++,
+    type: tc.type,
+    input_file: tc.input_file,
+    output_file: tc.output_file,
+    points: tc.points,
+    is_pretest: tc.is_pretest,
+    output_prefix: null,
+    output_limit: null,
+    checker: '',
+    checker_args: '',
+    generator_args: '',
+    markedDelete: false,
+  }))
+  autoFillFormat.value = paired.format
+  autoFillBanner.value = `Đã tự động điền ${paired.cases.length} testcase (${paired.format}) và chưa được lưu! Chỉnh sửa bảng bên dưới nếu cần rồi bấm "Lưu lại".`
+}
+
+// Manage existing files drawer (for custom checkers/graders and deleting files)
+const showFiles = ref(false)
+const extraFileInput = ref<HTMLInputElement | null>(null)
+const isUploadingExtra = ref(false)
+
+async function onExtraFileUpload(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  if (file.size > 128 * 1024 * 1024) {
+    toast.add({ title: 'File quá lớn', description: 'Giới hạn tải lên là 128 MB.', color: 'warning' })
+    return
+  }
+  isUploadingExtra.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    await api.upload(`/problems/${encodeURIComponent(code)}/testdata`, form)
+    toast.add({ title: 'Đã tải file lên', description: file.name, color: 'success' })
+    if (extraFileInput.value) extraFileInput.value.value = ''
+    await refresh()
+  } catch (caught: unknown) {
+    toast.add({ title: 'Tải lên thất bại', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
+  } finally {
+    isUploadingExtra.value = false
+  }
+}
+
+async function deleteFile(path: string) {
+  if (!window.confirm(`Xóa file ${relativeFilePath(path)}?`)) return
+  try {
+    await api.del(`/problems/${encodeURIComponent(code)}/testdata/files/${encodedFilePath(path)}`)
+    toast.add({ title: 'Đã xóa file', description: relativeFilePath(path), color: 'success' })
+    await refresh()
+  } catch (caught: unknown) {
+    toast.add({ title: 'Không thể xóa file', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
+  }
+}
+
+// Single atomic Save All action
+const isSaving = ref(false)
+
+async function saveAll() {
+  isSaving.value = true
+  try {
+    if (pendingZipFile.value) {
+      const form = new FormData()
+      form.append('file', pendingZipFile.value)
+      await api.upload(`/problems/${encodeURIComponent(code)}/testdata`, form)
+      pendingZipFile.value = null
+      previewFiles.value = []
+      if (zipInput.value) zipInput.value.value = ''
+    }
+
+    syncIoArgsIntoGraderArgs()
+    await api.put<{ problem_data: ProblemData }>(
+      `/problems/${encodeURIComponent(code)}/testdata/config`,
+      { ...config },
+    )
+
+    const payload = rows.value
+      .filter(r => !r.markedDelete)
+      .map((r, idx) => ({
+        order: idx,
+        type: r.type,
+        input_file: r.type === 'C' ? r.input_file : '',
+        output_file: r.type === 'C' ? r.output_file : '',
+        points: Number(r.points) || 0,
+        is_pretest: r.is_pretest,
+        output_prefix: r.output_prefix,
+        output_limit: r.output_limit,
+        checker: r.checker,
+        checker_args: r.checker_args,
+        generator_args: r.generator_args,
+      }))
+
+    await api.put(`/problems/${encodeURIComponent(code)}/testdata/cases`, { test_cases: payload })
+
+    autoFillBanner.value = ''
+    toast.add({ title: 'Đã lưu test data', description: `${payload.length} testcase`, color: 'success' })
     await refresh()
     hydrateConfig(data.value?.testdata.problem_data)
+    hydrateRows(data.value?.testdata.test_cases)
   } catch (caught: unknown) {
-    toast.add({ title: 'Không thể xóa testcase', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
+    toast.add({ title: 'Lưu thất bại', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
+  } finally {
+    isSaving.value = false
   }
 }
 
@@ -282,17 +444,13 @@ async function rejudgeAll() {
     isRejudging.value = false
   }
 }
-
-function caseTypeLabel(type: ProblemTestCase['type']) {
-  return { C: 'Test thường', S: 'Bắt đầu batch', E: 'Kết thúc batch' }[type || 'C']
-}
 </script>
 
 <template>
-  <div>
+  <div class="vnoj-td">
     <AdminPageHeader
       :title="`Test data · ${code}`"
-      :description="data?.problem.name || 'Quản lý file, testcase và cấu hình chấm.'"
+      :description="data?.problem.name || 'Quản lý file zip, cấu hình chấm và danh sách testcase.'"
     >
       <template #actions>
         <UButton :to="`/admin/problems/${code}`" icon="i-lucide-pencil" color="neutral" variant="outline" size="sm" label="Sửa bài" />
@@ -300,243 +458,702 @@ function caseTypeLabel(type: ProblemTestCase['type']) {
       </template>
     </AdminPageHeader>
 
-    <div v-if="pending && !data" class="testdata-loading">
+    <div v-if="pending && !data" class="td-loading">
       <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" /> Đang tải test data...
     </div>
 
     <UAlert v-else-if="error" color="error" variant="soft" title="Không thể tải test data" :description="error.message" />
 
-    <template v-else>
-      <div class="testdata-metrics">
-        <AdminMetric label="Testcase" :value="testCases.length" hint="Metadata chấm bài" icon="i-lucide-list-checks" tone="primary" />
-        <AdminMetric label="Tổng điểm" :value="totalPoints" hint="Theo cấu hình testcase" icon="i-lucide-sigma" />
-        <AdminMetric label="Pretest" :value="pretestCount" hint="Chạy trước test chính" icon="i-lucide-flask-conical" />
-        <AdminMetric label="File dữ liệu" :value="files.length" :hint="data?.testdata.problem_data.zipfile || 'Chưa có file zip'" icon="i-lucide-files" />
-      </div>
+    <form v-else @submit.prevent="saveAll">
+      <!-- Top 2-column settings table (VNOJ style) -->
+      <table class="td-settings">
+        <tbody>
+          <tr>
+            <th>Data zip file:</th>
+            <td>
+              <div class="td-zip-row">
+                <input ref="zipInput" type="file" accept=".zip" class="td-file-native" @change="onZipChange">
+                <span v-if="pendingZipFile" class="td-zip-pending">{{ pendingZipFile.name }} (chưa tải lên)</span>
+                <span v-else-if="data?.testdata.problem_data.zipfile" class="td-muted">Hiện tại: <code>{{ data.testdata.problem_data.zipfile }}</code></span>
+                <button type="button" class="td-link-btn" @click="showFiles = !showFiles">
+                  {{ showFiles ? 'Ẩn' : 'Quản lý' }} file ({{ serverFiles.length }})
+                </button>
+              </div>
+              <div v-if="showFiles" class="td-file-manager">
+                <div class="td-file-manager__bar">
+                  <span>{{ serverFiles.length }} file trong thư mục <code>{{ code }}</code></span>
+                  <label class="td-upload-inline">
+                    <input ref="extraFileInput" type="file" hidden @change="onExtraFileUpload">
+                    <UButton
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      icon="i-lucide-upload"
+                      label="Thêm file lẻ"
+                      :loading="isUploadingExtra"
+                      @click="extraFileInput?.click()"
+                    />
+                  </label>
+                </div>
+                <div v-if="data?.testdata.files?.length" class="td-file-list">
+                  <div v-for="file in data.testdata.files" :key="file" class="td-file-item">
+                    <code>{{ relativeFilePath(file) }}</code>
+                    <UButton type="button" icon="i-lucide-trash-2" color="error" variant="ghost" size="xs" aria-label="Xóa file" @click="deleteFile(file)" />
+                  </div>
+                </div>
+                <div v-else class="td-muted td-file-empty">Chưa có file dữ liệu nào trên máy chủ.</div>
+              </div>
+            </td>
+          </tr>
 
-      <div class="testdata-layout">
-        <main class="testdata-main">
-          <section class="testdata-panel">
-            <div class="testdata-panel__header">
-              <div><h2>Testcase</h2><p>Thứ tự và cấu trúc batch được gửi trực tiếp sang máy chấm.</p></div>
-              <UButton icon="i-lucide-plus" size="xs" label="Thêm testcase" @click="openNewCase" />
-            </div>
-            <div class="testcase-table-wrap">
-              <table class="testcase-table">
-                <thead><tr><th>Thứ tự</th><th>Loại</th><th>Input</th><th>Output</th><th>Điểm</th><th>Pretest</th><th>Checker</th><th /></tr></thead>
-                <tbody>
-                  <tr v-for="testCase in pagedTestCases" :key="testCase.id">
-                    <td class="testcase-order">{{ testCase.order }}</td>
-                    <td><span class="testcase-type" :data-type="testCase.type || 'C'">{{ caseTypeLabel(testCase.type) }}</span></td>
-                    <td class="testcase-file">{{ testCase.input_file || '—' }}</td>
-                    <td class="testcase-file">{{ testCase.output_file || '—' }}</td>
-                    <td>{{ testCase.points ?? 0 }}</td>
-                    <td><UIcon :name="testCase.is_pretest ? 'i-lucide-check' : 'i-lucide-minus'" :class="testCase.is_pretest ? 'testcase-yes' : 'testcase-no'" class="size-3.5" /></td>
-                    <td>{{ testCase.checker || 'Mặc định' }}</td>
-                    <td><div class="testcase-actions"><UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="xs" @click="openEditCase(testCase)" /><UButton icon="i-lucide-trash-2" color="error" variant="ghost" size="xs" @click="deleteCase(testCase)" /></div></td>
-                  </tr>
-                  <tr v-if="!testCases.length"><td colspan="8" class="testcase-empty"><strong>Chưa có testcase</strong><span>Tải file dữ liệu lên, sau đó khai báo testcase đầu tiên.</span></td></tr>
-                </tbody>
-              </table>
-            </div>
-            <div v-if="testCases.length > casesPerPage" class="testcase-pagination">
-              <span>
-                {{ (casePage - 1) * casesPerPage + 1 }}–{{ Math.min(casePage * casesPerPage, testCases.length) }}
-                trong {{ testCases.length }} testcase
-              </span>
-              <div>
-                <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" size="xs" aria-label="Trang testcase trước" :disabled="casePage <= 1" @click="casePage--" />
-                <span>Trang {{ casePage }} / {{ casePageCount }}</span>
-                <UButton icon="i-lucide-chevron-right" color="neutral" variant="ghost" size="xs" aria-label="Trang testcase sau" :disabled="casePage >= casePageCount" @click="casePage++" />
-              </div>
-            </div>
-          </section>
+          <tr>
+            <th>Grader:</th>
+            <td>
+              <select v-model="config.grader" class="td-select">
+                <option v-for="item in graderOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+            </td>
+          </tr>
 
-          <section class="testdata-panel">
-            <div class="testdata-panel__header">
-              <div><h2>Cấu hình checker và grader</h2><p>Tương ứng với ProblemData của VNOJ gốc.</p></div>
-              <UButton icon="i-lucide-save" size="xs" label="Lưu cấu hình" :loading="isSavingConfig" @click="saveConfig" />
-            </div>
-            <div class="testdata-panel__body config-fields">
-              <div class="config-grid config-grid--2">
-                <UFormField label="Grader">
-                  <select v-model="config.grader" class="testdata-select"><option v-for="item in graderOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select>
-                </UFormField>
-                <UFormField label="Checker">
-                  <select v-model="config.checker" class="testdata-select"><option v-for="item in checkerOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select>
-                </UFormField>
+          <tr v-if="config.grader === 'standard'">
+            <th>IO Method:</th>
+            <td>
+              <div class="td-inline-group">
+                <select v-model="ioMethod" class="td-select">
+                  <option value="standard">Standard Input/Output</option>
+                  <option value="file">File Input/Output</option>
+                </select>
+                <template v-if="ioMethod === 'file'">
+                  <input v-model="ioInputFile" type="text" class="td-input" placeholder="INPUT.INP">
+                  <input v-model="ioOutputFile" type="text" class="td-input" placeholder="OUTPUT.OUT">
+                </template>
               </div>
-              <div class="config-grid config-grid--3">
-                <UFormField label="Precision"><UInput v-model.number="config.precision" type="number" min="0" max="20" class="w-full" /></UFormField>
-                <UFormField label="Output prefix"><UInput v-model.number="config.output_prefix" type="number" min="0" class="w-full" placeholder="Không giới hạn" /></UFormField>
-                <UFormField label="Output limit"><UInput v-model.number="config.output_limit" type="number" min="0" class="w-full" placeholder="Không giới hạn" /></UFormField>
-              </div>
-              <div class="config-grid config-grid--2">
-                <UFormField label="Checker args" hint="JSON object"><UTextarea v-model="config.checker_args" :rows="3" class="w-full config-code" /></UFormField>
-                <UFormField label="Grader args"><UTextarea v-model="config.grader_args" :rows="3" class="w-full config-code" /></UFormField>
-              </div>
-              <div class="config-grid config-grid--3">
-                <UFormField label="Generator"><UInput v-model="config.generator" class="w-full" placeholder="Tên file generator" /></UFormField>
-                <UFormField label="Custom checker"><UInput v-model="config.custom_checker" class="w-full" placeholder="Tên file checker" /></UFormField>
-                <UFormField label="Custom validator"><UInput v-model="config.custom_validator" class="w-full" placeholder="Tên file validator" /></UFormField>
-              </div>
-              <UFormField label="Interactive judge"><UInput v-model="config.interactive_judge" class="w-full" placeholder="Tên file interactive judge" /></UFormField>
-              <div class="config-switches">
-                <label><UCheckbox v-model="config.unicode" /><span><strong>Unicode</strong><small>Bật xử lý Unicode trên máy chấm.</small></span></label>
-                <label><UCheckbox v-model="config.nobigmath" /><span><strong>Tắt BigInteger/BigDecimal</strong><small>Giới hạn thư viện số lớn nếu cần.</small></span></label>
-              </div>
-              <UFormField label="Feedback tạo init.yml"><UTextarea v-model="config.feedback" :rows="3" class="w-full" /></UFormField>
-            </div>
-          </section>
-        </main>
+            </td>
+          </tr>
 
-        <aside class="testdata-side">
-          <section class="testdata-panel">
-            <div class="testdata-panel__header"><div><h2>Tải dữ liệu lên</h2><p>ZIP sẽ được giải nén tự động.</p></div></div>
-            <div class="testdata-panel__body">
-              <input ref="fileInput" type="file" class="testdata-file-input" @change="onFileChange">
-              <button
-                type="button"
-                class="testdata-dropzone"
-                :class="{ 'testdata-dropzone--active': dragActive }"
-                @click="fileInput?.click()"
-                @dragenter.prevent="dragActive = true"
-                @dragover.prevent="dragActive = true"
-                @dragleave.prevent="dragActive = false"
-                @drop.prevent="onDrop"
-              >
-                <UIcon name="i-lucide-upload-cloud" class="size-5" />
-                <strong>{{ selectedFile?.name || 'Chọn hoặc thả file vào đây' }}</strong>
-                <span>{{ selectedFile ? formatBytes(selectedFile.size) : 'ZIP, input/output hoặc file checker · tối đa 128 MB' }}</span>
-              </button>
-              <UButton v-if="selectedFile" icon="i-lucide-upload" label="Tải lên" block class="mt-2" :loading="isUploading" @click="uploadFile" />
-            </div>
-          </section>
+          <tr v-if="config.grader === 'interactive'">
+            <th>Interactive judge:</th>
+            <td>
+              <input v-model="config.interactive_judge" type="text" class="td-input td-input--wide" placeholder="Tên file interactive judge (vd: interactor.cpp)">
+            </td>
+          </tr>
 
-          <section class="testdata-panel">
-            <div class="testdata-panel__header"><div><h2>File hiện có</h2><p>{{ files.length }} file trong thư mục {{ code }}.</p></div></div>
-            <div class="testdata-files">
-              <div v-for="file in files" :key="file" class="testdata-file-row">
-                <UIcon name="i-lucide-file" class="size-3.5" />
-                <span :title="relativeFilePath(file)">{{ relativeFilePath(file) }}</span>
-                <UButton icon="i-lucide-trash-2" color="error" variant="ghost" size="xs" aria-label="Xóa file" @click="deleteFile(file)" />
-              </div>
-              <div v-if="!files.length" class="testdata-no-files">Chưa có file dữ liệu.</div>
-            </div>
-          </section>
-        </aside>
-      </div>
-    </template>
+          <tr v-if="config.grader === 'signature'">
+            <th>Grader args:</th>
+            <td>
+              <input v-model="config.grader_args" type="text" class="td-input td-input--wide td-mono" placeholder="JSON hoặc tham số hàm">
+            </td>
+          </tr>
 
-    <UModal v-model:open="caseModalOpen">
-      <template #content>
-        <form class="case-dialog" @submit.prevent="saveCase">
-          <div class="case-dialog__header"><div><h3>{{ editingCase ? 'Sửa testcase' : 'Thêm testcase' }}</h3><p>Cấu hình tương thích với batch của VNOJ.</p></div><UButton icon="i-lucide-x" color="neutral" variant="ghost" size="xs" @click="caseModalOpen = false" /></div>
-          <div class="case-dialog__body">
-            <div class="config-grid config-grid--2">
-              <UFormField label="Thứ tự" required><UInput v-model.number="caseForm.order" type="number" min="0" class="w-full" /></UFormField>
-              <UFormField label="Loại"><select v-model="caseForm.type" class="testdata-select"><option value="C">Test thường</option><option value="S">Bắt đầu batch</option><option value="E">Kết thúc batch</option></select></UFormField>
-            </div>
-            <template v-if="caseForm.type === 'C'">
-              <div class="config-grid config-grid--2">
-                <UFormField label="Input file"><UInput v-model="caseForm.input_file" class="w-full" placeholder="01.in" /></UFormField>
-                <UFormField label="Output file"><UInput v-model="caseForm.output_file" class="w-full" placeholder="01.out" /></UFormField>
+          <tr>
+            <th>Checker:</th>
+            <td>
+              <div class="td-inline-group">
+                <select v-model="config.checker" class="td-select">
+                  <option v-for="item in checkerOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                </select>
+                <label v-if="config.checker.startsWith('floats')" class="td-inline-label">
+                  <span>Precision:</span>
+                  <input v-model.number="config.precision" type="number" min="0" max="20" class="td-input td-input--sm">
+                </label>
+                <template v-if="config.checker === 'bridged'">
+                  <select v-if="availableFiles.length" v-model="config.custom_checker" class="td-select">
+                    <option value="">— Chọn file checker —</option>
+                    <option v-for="f in availableFiles" :key="f" :value="f">{{ f }}</option>
+                  </select>
+                  <input v-else v-model="config.custom_checker" type="text" class="td-input" placeholder="checker.cpp">
+                  <input v-model="config.checker_args" type="text" class="td-input td-mono" placeholder="Checker args (JSON)">
+                </template>
               </div>
-              <div class="config-grid config-grid--2">
-                <UFormField label="Điểm"><UInput v-model.number="caseForm.points" type="number" min="0" step="0.01" class="w-full" /></UFormField>
-                <UFormField label="Checker riêng"><UInput v-model="caseForm.checker" class="w-full" placeholder="Để trống để dùng mặc định" /></UFormField>
+            </td>
+          </tr>
+
+          <tr>
+            <th>Output limit length:</th>
+            <td>
+              <div class="td-limit-cell">
+                <input v-model.number="config.output_limit" type="number" min="0" class="td-input td-input--md" placeholder="Không giới hạn">
+                <span class="td-hint">Có thể để trống. Chỉ đặt khi output lớn hơn 20MB.</span>
               </div>
-              <label class="case-pretest"><UCheckbox v-model="caseForm.is_pretest" /><span>Đây là pretest</span></label>
-              <UFormField label="Checker args"><UTextarea v-model="caseForm.checker_args" :rows="2" class="w-full config-code" /></UFormField>
-              <UFormField label="Generator args"><UTextarea v-model="caseForm.generator_args" :rows="2" class="w-full config-code" /></UFormField>
-              <div class="config-grid config-grid--2">
-                <UFormField label="Output prefix"><UInput v-model.number="caseForm.output_prefix" type="number" min="0" class="w-full" /></UFormField>
-                <UFormField label="Output limit"><UInput v-model.number="caseForm.output_limit" type="number" min="0" class="w-full" /></UFormField>
-              </div>
-            </template>
-            <UAlert v-else color="neutral" variant="soft" title="Mốc batch" description="Mốc bắt đầu/kết thúc không cần file input/output; thứ tự quyết định testcase nằm trong batch nào." />
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <details class="td-advanced">
+        <summary>Tùy chọn nâng cao</summary>
+        <div class="td-advanced__body">
+          <div class="td-adv-grid">
+            <label><span>Output prefix</span><input v-model.number="config.output_prefix" type="number" min="0" class="td-input" placeholder="Không giới hạn"></label>
+            <label><span>Generator</span><input v-model="config.generator" type="text" class="td-input" placeholder="Tên file generator"></label>
+            <label><span>Custom validator</span><input v-model="config.custom_validator" type="text" class="td-input" placeholder="Tên file validator"></label>
           </div>
-          <div class="case-dialog__footer"><UButton color="neutral" variant="ghost" label="Hủy" @click="caseModalOpen = false" /><UButton type="submit" icon="i-lucide-save" :label="editingCase ? 'Lưu testcase' : 'Thêm testcase'" :loading="isSavingCase" /></div>
-        </form>
-      </template>
-    </UModal>
+          <div class="td-adv-checks">
+            <label><input v-model="config.unicode" type="checkbox"> <span>Bật Unicode</span></label>
+            <label><input v-model="config.nobigmath" type="checkbox"> <span>Tắt BigInteger / BigDecimal</span></label>
+          </div>
+          <label class="td-adv-full">
+            <span>Feedback tạo init.yml</span>
+            <textarea v-model="config.feedback" rows="2" class="td-input td-textarea" />
+          </label>
+        </div>
+      </details>
+
+      <!-- Full-width Save button -->
+      <button type="submit" class="td-save-full" :disabled="isSaving">
+        <UIcon v-if="isSaving" name="i-lucide-loader-circle" class="size-4 animate-spin" />
+        {{ isSaving ? 'Đang lưu...' : 'Lưu lại' }}
+      </button>
+
+      <!-- Auto-fill yellow banner (VNOJ style) -->
+      <div v-if="autoFillBanner" class="td-notice">
+        <div>
+          <strong>Testcase đã được điền tự động!</strong>
+          <p>{{ autoFillBanner }}</p>
+        </div>
+        <button type="button" class="td-notice__close" aria-label="Đóng" @click="autoFillBanner = ''">×</button>
+      </div>
+
+      <!-- Summary bar -->
+      <div class="td-table-bar">
+        <span><strong>{{ activeRowCount }}</strong> testcase · Tổng <strong>{{ totalPoints }}</strong> điểm</span>
+        <UButton
+          v-if="availableFiles.length"
+          type="button"
+          size="xs"
+          variant="outline"
+          color="neutral"
+          icon="i-lucide-wand-sparkles"
+          label="Tự động điền từ file có sẵn"
+          @click="autoFillFromExistingFiles"
+        />
+      </div>
+
+      <!-- Inline-editable testcase table (exact VNOJ columns) -->
+      <div class="td-table-wrap">
+        <table class="td-case-table">
+          <thead>
+            <tr>
+              <th class="col-add">
+                <button type="button" class="td-add-btn td-add-btn--head" title="Thêm dòng ở đầu" @click="insertRowAt(0)">+</button>
+              </th>
+              <th class="col-order">#</th>
+              <th class="col-type">Type</th>
+              <th class="col-file">Input file</th>
+              <th class="col-file">Output file</th>
+              <th class="col-points">Points</th>
+              <th class="col-check">Pretest?</th>
+              <th class="col-check">
+                <span>Xóa?</span>
+                <input v-model="allMarkedDelete" type="checkbox" title="Chọn xóa tất cả">
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="(row, idx) in rows"
+              :key="row.uid"
+              :class="{
+                'is-deleted': row.markedDelete,
+                'is-batch-start': row.type === 'S',
+                'is-batch-end': row.type === 'E',
+                'is-drag-over': dragOverIndex === idx,
+              }"
+              draggable="true"
+              @dragstart="onRowDragStart(idx, $event)"
+              @dragover.prevent="dragOverIndex = idx"
+              @drop.prevent="onRowDrop(idx)"
+              @dragend="onRowDragEnd"
+            >
+              <td class="col-add">
+                <button type="button" class="td-add-btn" title="Thêm dòng bên dưới" @click="insertRowAt(idx + 1)">+</button>
+              </td>
+              <td class="col-order" title="Kéo để đổi thứ tự">
+                <span class="td-grip">⋮</span>{{ idx + 1 }}
+              </td>
+              <td class="col-type">
+                <select v-model="row.type" class="td-cell-select">
+                  <option value="C">Normal case</option>
+                  <option value="S">Batch start</option>
+                  <option value="E">Batch end</option>
+                </select>
+              </td>
+              <td class="col-file">
+                <select v-if="row.type === 'C'" v-model="row.input_file" class="td-cell-select" @change="onSelectFileField(row, 'input_file')">
+                  <option value="">—</option>
+                  <option v-for="f in fileOptionsFor(row.input_file)" :key="f" :value="f">{{ f }}</option>
+                </select>
+                <span v-else class="td-dash">—</span>
+              </td>
+              <td class="col-file">
+                <select v-if="row.type === 'C'" v-model="row.output_file" class="td-cell-select" @change="onSelectFileField(row, 'output_file')">
+                  <option value="">—</option>
+                  <option v-for="f in fileOptionsFor(row.output_file)" :key="f" :value="f">{{ f }}</option>
+                </select>
+                <span v-else class="td-dash">—</span>
+              </td>
+              <td class="col-points">
+                <input
+                  v-if="row.type === 'S' || (row.type === 'C' && !rowInBatch[idx])"
+                  v-model.number="row.points"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  class="td-cell-input td-cell-input--num"
+                >
+                <span v-else class="td-dash">—</span>
+              </td>
+              <td class="col-check">
+                <input
+                  v-if="row.type === 'S' || (row.type === 'C' && !rowInBatch[idx])"
+                  v-model="row.is_pretest"
+                  type="checkbox"
+                >
+              </td>
+              <td class="col-check">
+                <input v-model="row.markedDelete" type="checkbox">
+              </td>
+            </tr>
+            <tr v-if="!rows.length">
+              <td colspan="8" class="td-empty">
+                Chưa có testcase. Chọn file ZIP ở trên để tự động điền hoặc bấm <strong>+</strong> để thêm dòng.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="td-bottom-actions">
+        <UButton type="submit" color="primary" size="sm" icon="i-lucide-save" label="Lưu lại" :loading="isSaving" />
+      </div>
+    </form>
   </div>
 </template>
 
 <style scoped>
-.testdata-loading { display: flex; min-height: 260px; align-items: center; justify-content: center; gap: 8px; color: var(--ui-text-muted); font-size: 13.5px; }
-.testdata-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
-.testdata-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; }
-.testdata-main,
-.testdata-side { display: grid; min-width: 0; align-content: start; gap: 14px; }
-.testdata-panel { overflow: hidden; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-bg); }
-.testdata-panel__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--ui-border); padding: 12px 16px; }
-.testdata-panel__header h2 { margin: 0; color: var(--ui-text-highlighted); font-size: 15px; font-weight: 600; }
-.testdata-panel__header p { margin: 2px 0 0; color: var(--ui-text-muted); font-size: 12.5px; }
-.testdata-panel__body { padding: 16px; }
-.testcase-table-wrap { overflow-x: auto; }
-.testcase-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-.testcase-table th { height: 38px; background: var(--ui-bg-muted); padding: 0 12px; color: var(--ui-text-muted); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
-.testcase-table td { border-top: 1px solid var(--ui-border-muted); padding: 9px 12px; color: var(--ui-text-muted); }
-.testcase-table tbody tr:hover { background: var(--ui-bg-muted); }
-.testcase-order { color: var(--ui-text-highlighted) !important; font-weight: 600; }
-.testcase-file { max-width: 190px; overflow: hidden; font-family: ui-monospace, monospace; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
-.testcase-type { display: inline-flex; border-radius: 5px; background: var(--ui-bg-elevated); padding: 2px 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.testcase-type[data-type='S'] { background: color-mix(in srgb, var(--ui-primary) 12%, transparent); color: var(--ui-primary); }
-.testcase-type[data-type='E'] { background: rgb(168 85 247 / 12%); color: rgb(126 34 206); }
-.testcase-yes { color: rgb(21 128 61); }
-.testcase-no { color: var(--ui-text-dimmed); }
-.testcase-actions { display: flex; justify-content: flex-end; gap: 2px; }
-.testcase-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--ui-border); padding: 10px 14px; color: var(--ui-text-muted); font-size: 13px; }
-.testcase-pagination > div { display: flex; align-items: center; gap: 6px; }
-.testcase-empty { padding: 36px 16px !important; color: var(--ui-text-dimmed) !important; text-align: center; }
-.testcase-empty strong,
-.testcase-empty span { display: block; margin: 3px; }
-.testcase-empty strong { color: var(--ui-text); font-size: 14px; }
-.testcase-empty span { font-size: 13px; }
-.config-fields { display: grid; gap: 14px; }
-.config-grid { display: grid; gap: 12px; }
-.config-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.config-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.testdata-select { width: 100%; height: 34px; border: 1px solid var(--ui-border-accented); border-radius: 6px; outline: 0; background: var(--ui-bg); padding: 0 10px; color: var(--ui-text); font: inherit; font-size: 13px; }
-.testdata-select:focus { border-color: var(--ui-primary); }
-.config-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
-.config-switches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.config-switches label { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--ui-border); border-radius: 6px; padding: 10px 12px; }
-.config-switches strong,
-.config-switches small { display: block; }
-.config-switches strong { color: var(--ui-text-highlighted); font-size: 13.5px; }
-.config-switches small { margin-top: 2px; color: var(--ui-text-muted); font-size: 12px; }
-.testdata-file-input { display: none; }
-.testdata-dropzone { display: grid; width: 100%; min-height: 130px; place-items: center; align-content: center; gap: 6px; border: 1px dashed var(--ui-border-accented); border-radius: 8px; background: var(--ui-bg-muted); padding: 16px; color: var(--ui-text-muted); text-align: center; cursor: pointer; }
-.testdata-dropzone:hover,
-.testdata-dropzone--active { border-color: var(--ui-primary); background: color-mix(in srgb, var(--ui-primary) 6%, var(--ui-bg)); color: var(--ui-primary); }
-.testdata-dropzone strong { max-width: 240px; overflow: hidden; color: var(--ui-text-highlighted); font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
-.testdata-dropzone span { color: var(--ui-text-muted); font-size: 12px; line-height: 1.4; }
-.testdata-files { max-height: 360px; overflow-y: auto; padding: 6px; }
-.testdata-file-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; border-radius: 6px; padding: 5px 6px 5px 8px; color: var(--ui-text-muted); }
-.testdata-file-row:hover { background: var(--ui-bg-muted); }
-.testdata-file-row > span { overflow: hidden; font-family: ui-monospace, monospace; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
-.testdata-no-files { padding: 28px 12px; color: var(--ui-text-dimmed); font-size: 13px; text-align: center; }
-.case-dialog { overflow: hidden; border-radius: 10px; background: var(--ui-bg); }
-.case-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 1px solid var(--ui-border); padding: 14px 18px; }
-.case-dialog__header h3 { margin: 0; color: var(--ui-text-highlighted); font-size: 15px; font-weight: 600; }
-.case-dialog__header p { margin: 3px 0 0; color: var(--ui-text-muted); font-size: 12.5px; }
-.case-dialog__body { display: grid; gap: 12px; padding: 16px 18px; }
-.case-dialog__footer { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--ui-border); padding: 12px 18px; }
-.case-pretest { display: flex; align-items: center; gap: 8px; color: var(--ui-text); font-size: 13.5px; }
+.vnoj-td {
+  max-width: 1180px;
+}
 
-@media (max-width: 1099px) {
-  .testdata-layout { grid-template-columns: 1fr; }
-  .testdata-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.td-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 28px;
+  color: var(--ui-text-muted);
 }
-@media (max-width: 799px) {
-  .testdata-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .config-grid--3 { grid-template-columns: 1fr; }
+
+.td-settings {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--ui-bg);
 }
-@media (max-width: 639px) {
-  .testdata-side,
-  .config-grid--2,
-  .config-switches { grid-template-columns: 1fr; }
+
+.td-settings tr + tr {
+  border-top: 1px solid var(--ui-border);
+}
+
+.td-settings th {
+  width: 210px;
+  padding: 10px 14px;
+  background: #231f20;
+  color: #f3f4f6;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.td-settings td {
+  padding: 10px 14px;
+  vertical-align: middle;
+  font-size: 13px;
+}
+
+.td-zip-row,
+.td-inline-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.td-file-native {
+  font-size: 13px;
+  max-width: 100%;
+}
+
+.td-zip-pending {
+  color: #b45309;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.td-muted {
+  color: var(--ui-text-muted);
+  font-size: 12.5px;
+}
+
+.td-link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #2563eb;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.td-file-manager {
+  margin-top: 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-bg-muted);
+  padding: 8px 10px;
+}
+
+.td-file-manager__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+
+.td-file-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 10px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.td-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  font-size: 12px;
+}
+
+.td-file-item code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-file-empty {
+  padding: 4px 0;
+}
+
+.td-select,
+.td-input {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-size: 13px;
+}
+
+.td-input--sm {
+  width: 72px;
+}
+
+.td-input--md {
+  width: 180px;
+}
+
+.td-input--wide {
+  width: min(100%, 420px);
+}
+
+.td-textarea {
+  height: auto;
+  width: 100%;
+  padding: 6px 9px;
+  resize: vertical;
+}
+
+.td-mono {
+  font-family: ui-monospace, monospace;
+}
+
+.td-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.td-limit-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.td-hint {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+}
+
+.td-advanced {
+  margin-top: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-bg);
+}
+
+.td-advanced summary {
+  padding: 7px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+
+.td-advanced__body {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.td-adv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.td-adv-grid label,
+.td-adv-full {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.td-adv-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12.5px;
+}
+
+.td-adv-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.td-save-full {
+  width: 100%;
+  height: 36px;
+  margin: 10px 0 12px;
+  border: 0;
+  border-radius: 5px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.td-save-full:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.td-save-full:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.td-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  border: 1px solid #facc15;
+  border-left: 4px solid #eab308;
+  border-radius: 5px;
+  background: #fef9c3;
+  color: #713f12;
+  font-size: 13px;
+}
+
+.td-notice p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+}
+
+.td-notice__close {
+  border: 0;
+  background: none;
+  color: #854d0e;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.td-table-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.td-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-bg);
+}
+
+.td-case-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.td-case-table thead th {
+  padding: 8px 8px;
+  background: #231f20;
+  color: #f3f4f6;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.td-case-table thead th input[type="checkbox"] {
+  display: block;
+  margin: 3px auto 0;
+}
+
+.td-case-table tbody tr {
+  border-top: 1px solid var(--ui-border);
+}
+
+.td-case-table tbody tr.is-batch-start {
+  background: color-mix(in srgb, #faa700 10%, transparent);
+}
+
+.td-case-table tbody tr.is-batch-end {
+  background: color-mix(in srgb, #6b7280 8%, transparent);
+}
+
+.td-case-table tbody tr.is-deleted {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.td-case-table tbody tr.is-drag-over {
+  outline: 2px solid #faa700;
+  outline-offset: -2px;
+}
+
+.td-case-table td {
+  padding: 5px 6px;
+  vertical-align: middle;
+  text-align: center;
+}
+
+.col-add { width: 34px; }
+.col-order { width: 52px; white-space: nowrap; cursor: grab; color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
+.col-type { width: 130px; }
+.col-file { min-width: 170px; }
+.col-points { width: 82px; }
+.col-check { width: 78px; }
+
+.td-grip {
+  margin-right: 4px;
+  font-weight: 700;
+  color: var(--ui-text-muted);
+}
+
+.td-add-btn {
+  border: 0;
+  background: none;
+  color: #2563eb;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.td-add-btn--head {
+  color: #60a5fa;
+}
+
+.td-cell-select,
+.td-cell-input {
+  width: 100%;
+  height: 29px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-size: 12.5px;
+}
+
+.td-cell-input--num {
+  text-align: center;
+}
+
+.td-dash {
+  color: var(--ui-text-muted);
+}
+
+.td-empty {
+  padding: 22px;
+  color: var(--ui-text-muted);
+}
+
+.td-bottom-actions {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+@media (max-width: 720px) {
+  .td-settings,
+  .td-settings tbody,
+  .td-settings tr,
+  .td-settings th,
+  .td-settings td {
+    display: block;
+    width: 100%;
+  }
+  .td-settings th {
+    text-align: left;
+  }
+  .td-adv-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
