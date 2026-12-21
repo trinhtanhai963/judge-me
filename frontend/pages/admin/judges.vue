@@ -12,11 +12,12 @@ const createOpen = ref(false)
 const creating = ref(false)
 const createForm = reactive({
   name: '',
+  workers: 1,
   tier: 1,
   description: '',
   auth_key: '',
 })
-const createdCredentials = ref<{ name: string; auth_key: string } | null>(null)
+const createdCredentials = ref<{ name: string; workers: number; names: string[]; auth_key: string } | null>(null)
 
 const { data, pending, error, refresh } = await useAsyncData<JudgeListResponse>('admin-judges', () => api.get('/judges'))
 
@@ -97,13 +98,22 @@ async function disconnect(judge: JudgeListItem) {
   }
 }
 
+const workerPreviewHint = computed(() => {
+  const count = Math.max(1, Math.min(32, Number(createForm.workers) || 1))
+  const base = createForm.name.trim() || 'hgoj'
+  if (count <= 1) return '1 máy chấm đơn'
+  return `Tạo ${base}-1 .. ${base}-${count}`
+})
+
 async function createJudge() {
   const name = createForm.name.trim()
   if (!name) return
+  const workers = Math.max(1, Math.min(32, Number(createForm.workers) || 1))
   creating.value = true
   try {
     const payload: Record<string, unknown> = {
       name,
+      workers,
       tier: Number(createForm.tier) || 1,
       description: createForm.description.trim() || undefined,
     }
@@ -111,13 +121,26 @@ async function createJudge() {
       payload.auth_key = createForm.auth_key.trim()
     }
     const res = await api.post<JudgeCreateResponse>('/judges', payload)
-    createdCredentials.value = { name: res.judge.name, auth_key: res.auth_key }
+    const createdNames = res.judges?.length ? res.judges.map(j => j.name) : [res.judge.name]
+    const resolvedWorkers = res.workers || createdNames.length
+    const resolvedName = res.name || (resolvedWorkers > 1 ? name : res.judge.name)
+    createdCredentials.value = {
+      name: resolvedName,
+      workers: resolvedWorkers,
+      names: createdNames,
+      auth_key: res.auth_key,
+    }
     createForm.name = ''
+    createForm.workers = 1
     createForm.tier = 1
     createForm.description = ''
     createForm.auth_key = ''
     createOpen.value = false
-    toast.add({ title: 'Đã tạo máy chấm', description: res.judge.name, color: 'success' })
+    toast.add({
+      title: resolvedWorkers > 1 ? `Đã tạo cụm ${resolvedWorkers} máy chấm` : 'Đã tạo máy chấm',
+      description: createdNames.join(', '),
+      color: 'success',
+    })
     await refresh()
   } catch (caught: unknown) {
     toast.add({ title: 'Không thể tạo máy chấm', description: caught instanceof Error ? caught.message : undefined, color: 'error' })
@@ -140,9 +163,17 @@ async function deleteJudge(judge: JudgeListItem) {
   }
 }
 
-const judgeYmlSnippet = computed(() => {
+const judgeEnvSnippet = computed(() => {
   if (!createdCredentials.value) return ''
-  return `id: ${createdCredentials.value.name}\nkey: ${createdCredentials.value.auth_key}\nproblem_storage_globs:\n  - /problems/*\nbridge_host: localhost\nbridge_port: 1506`
+  return [
+    'BRIDGE_HOST=127.0.0.1',
+    'BRIDGE_PORT=1506',
+    'PROBLEMS_DIR=/opt/judge-me/problems',
+    '',
+    `JUDGE_ID=${createdCredentials.value.name}`,
+    `JUDGE_KEY=${createdCredentials.value.auth_key}`,
+    `JUDGE_WORKERS=${createdCredentials.value.workers}`,
+  ].join('\n')
 })
 
 async function copyText(text: string, label: string) {
@@ -171,7 +202,10 @@ async function copyText(text: string, label: string) {
       </div>
       <form class="judge-create-form" @submit.prevent="createJudge">
         <UFormField label="Tên máy chấm" required hint="2–50 ký tự (chữ, số, ., _, -)">
-          <UInput v-model="createForm.name" placeholder="judge-1" class="w-full" required />
+          <UInput v-model="createForm.name" placeholder="hgoj" class="w-full" required />
+        </UFormField>
+        <UFormField label="Số luồng" required :hint="workerPreviewHint">
+          <UInput v-model.number="createForm.workers" type="number" min="1" max="32" class="w-full" />
         </UFormField>
         <UFormField label="Tier" required>
           <UInput v-model.number="createForm.tier" type="number" min="1" class="w-full" />
@@ -192,15 +226,21 @@ async function copyText(text: string, label: string) {
     <section v-if="createdCredentials" class="adm-card judge-secret-card">
       <div class="judge-secret-header">
         <div>
-          <strong>Auth key cho {{ createdCredentials.name }} (chỉ hiển thị một lần)</strong>
-          <p>Sao chép vào file <code>judge.yml</code> của container máy chấm.</p>
+          <strong v-if="createdCredentials.workers > 1">
+            Auth key chung cho {{ createdCredentials.workers }} luồng: {{ createdCredentials.names.join(', ') }} (chỉ hiển thị một lần)
+          </strong>
+          <strong v-else>
+            Auth key cho {{ createdCredentials.name }} (chỉ hiển thị một lần)
+          </strong>
+          <p>Dán vào phần <code>.env</code> của stack <code>compose.judge.yaml</code> trên Dockge.</p>
         </div>
         <div class="adm-actions">
-          <UButton icon="i-lucide-copy" size="xs" variant="outline" label="Copy snippet" @click="copyText(judgeYmlSnippet, 'judge.yml')" />
+          <UButton icon="i-lucide-copy" size="xs" variant="outline" label="Sao chép .env" @click="copyText(judgeEnvSnippet, '.env')" />
+          <UButton icon="i-lucide-key" size="xs" variant="outline" label="Sao chép key" @click="copyText(createdCredentials.auth_key, 'auth key')" />
           <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="xs" @click="createdCredentials = null" />
         </div>
       </div>
-      <pre class="judge-snippet">{{ judgeYmlSnippet }}</pre>
+      <pre class="judge-snippet">{{ judgeEnvSnippet }}</pre>
     </section>
 
     <div class="adm-metrics">
@@ -367,7 +407,7 @@ async function copyText(text: string, label: string) {
 
 .judge-create-form {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   align-items: end;
 }

@@ -1,0 +1,19 @@
+services:
+  rust-judge:
+    image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-judge:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    privileged: true
+    network_mode: host
+    environment:
+      JUDGE_SANDBOX: isolate
+      PROBLEM_ROOT: /problems
+      JUDGE_ID: ${JUDGE_ID:-hgoj}
+      JUDGE_KEY: ${JUDGE_KEY:-}
+      JUDGE_WORKERS: ${JUDGE_WORKERS:-3}
+      JUDGE_MAX_CONCURRENT_COMPILES: ${JUDGE_MAX_CONCURRENT_COMPILES:-0}
+      JUDGE_MAX_CONCURRENT_RUNS: ${JUDGE_MAX_CONCURRENT_RUNS:-0}
+      JUDGE_WORKER_IDS: ${JUDGE_WORKER_IDS:-}
+      JUDGE_WORKER_KEYS: ${JUDGE_WORKER_KEYS:-}
+    volumes:
+      - ${PROBLEMS_DIR:-/opt/judge-me/problems}:/problems:ro
+    command: ["--host", "${BRIDGE_HOST:-127.0.0.1}", "--port", "${BRIDGE_PORT:-1506}"]

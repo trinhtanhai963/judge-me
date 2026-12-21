@@ -78,7 +78,7 @@ services:
       OAUTH_ALLOWED_REDIRECT_BASE: ${SITE_URL:-http://localhost}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
     volumes:
-      - problems:/problems
+      - ${PROBLEMS_DIR:-/opt/judge-me/problems}:/problems
     depends_on:
       db:
         condition: service_healthy
@@ -117,27 +117,6 @@ services:
       frontend:
         condition: service_started
 
-  rust-judge:
-    image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-judge:${IMAGE_TAG:-latest}
-    restart: unless-stopped
-    privileged: true
-    environment:
-      JUDGE_SANDBOX: isolate
-      PROBLEM_ROOT: /problems
-      JUDGE_ID: ${JUDGE_ID:-hgoj}
-      JUDGE_KEY: ${JUDGE_KEY:-}
-      JUDGE_WORKERS: ${JUDGE_WORKERS:-1}
-      JUDGE_MAX_CONCURRENT_COMPILES: ${JUDGE_MAX_CONCURRENT_COMPILES:-0}
-      JUDGE_MAX_CONCURRENT_RUNS: ${JUDGE_MAX_CONCURRENT_RUNS:-0}
-      JUDGE_WORKER_IDS: ${JUDGE_WORKER_IDS:-}
-      JUDGE_WORKER_KEYS: ${JUDGE_WORKER_KEYS:-}
-    volumes:
-      - problems:/problems:ro
-    command: ["--host", "api", "--port", "1506"]
-    depends_on:
-      api:
-        condition: service_healthy
-
 configs:
   nginx_conf:
     content: |
@@ -167,4 +146,3 @@ volumes:
   pgdata:
   redisdata:
   rabbitdata:
-  problems:

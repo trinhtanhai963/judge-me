@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -145,7 +146,30 @@ func (h *JudgeHandler) SetDisabled(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"message": "updated", "disabled": body.Disabled})
 }
 
-// Create registers a new judge and returns its auth key once.
+const maxJudgeWorkersPerCreate = 32
+
+func buildJudgeNames(base string, workers int) ([]string, error) {
+	if workers < 1 || workers > maxJudgeWorkersPerCreate {
+		return nil, fmt.Errorf("workers must be between 1 and %d", maxJudgeWorkersPerCreate)
+	}
+	if workers == 1 {
+		if !judgeNameRe.MatchString(base) {
+			return nil, errors.New("name must be 2-50 characters of letters, digits, ., _, -")
+		}
+		return []string{base}, nil
+	}
+	names := make([]string, 0, workers)
+	for i := 1; i <= workers; i++ {
+		n := fmt.Sprintf("%s-%d", base, i)
+		if !judgeNameRe.MatchString(n) {
+			return nil, fmt.Errorf("generated judge name %q must be 2-50 characters of letters, digits, ., _, -", n)
+		}
+		names = append(names, n)
+	}
+	return names, nil
+}
+
+// Create registers a new judge (or multi-worker cluster) and returns its auth key once.
 // POST /api/v1/judges
 func (h *JudgeHandler) Create(c *fiber.Ctx) error {
 	var body struct {
@@ -153,14 +177,20 @@ func (h *JudgeHandler) Create(c *fiber.Ctx) error {
 		Tier        *int32  `json:"tier"`
 		Description *string `json:"description"`
 		AuthKey     string  `json:"auth_key"`
+		Workers     *int    `json:"workers"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid request body")
 	}
 
 	name := strings.TrimSpace(body.Name)
-	if !judgeNameRe.MatchString(name) {
-		return fiber.NewError(fiber.StatusBadRequest, "name must be 2-50 characters of letters, digits, ., _, -")
+	workers := 1
+	if body.Workers != nil {
+		workers = *body.Workers
+	}
+	names, err := buildJudgeNames(name, workers)
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 
 	tier := int32(1)
@@ -190,29 +220,47 @@ func (h *JudgeHandler) Create(c *fiber.Ctx) error {
 		}
 	}
 
-	j, err := h.repo.CreateJudge(c.Context(), repositories.CreateJudgeParams{
-		Name:        name,
-		AuthKey:     authKey,
-		Tier:        ptrInt32(tier),
-		Description: desc,
-	})
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return fiber.NewError(fiber.StatusConflict, "judge name already exists")
+	for _, n := range names {
+		if _, err := h.repo.GetJudgeByName(c.Context(), n); err == nil {
+			return fiber.NewError(fiber.StatusConflict, fmt.Sprintf("judge name %q already exists", n))
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to create judge")
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"judge": judgeView{
+	created := make([]judgeView, 0, len(names))
+	createdNames := make([]string, 0, len(names))
+	for _, n := range names {
+		j, err := h.repo.CreateJudge(c.Context(), repositories.CreateJudgeParams{
+			Name:        n,
+			AuthKey:     authKey,
+			Tier:        ptrInt32(tier),
+			Description: desc,
+		})
+		if err != nil {
+			for _, doneName := range createdNames {
+				_ = h.repo.DeleteJudgeByName(c.Context(), doneName)
+			}
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return fiber.NewError(fiber.StatusConflict, fmt.Sprintf("judge name %q already exists", n))
+			}
+			return fiber.NewError(fiber.StatusInternalServerError, "failed to create judge")
+		}
+		createdNames = append(createdNames, j.Name)
+		created = append(created, judgeView{
 			ID:          j.ID,
 			Name:        j.Name,
 			Online:      derefB(j.Online),
 			Disabled:    derefB(j.IsDisabled),
 			Tier:        j.Tier,
 			Description: j.Description,
-		},
+		})
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"judge":    created[0],
+		"judges":   created,
+		"name":     name,
+		"workers":  workers,
 		"auth_key": authKey,
 	})
 }

@@ -32,11 +32,11 @@ Online Judge platform built with **Go**, **Nuxt 4**, **PostgreSQL**, **Redis**, 
 
 ## Deploy with Dockge (GHCR)
 
-`compose.dockge.yaml` is self-contained (inline `nginx.conf`, named `problems` volume, no `judge.yml` file required):
+`compose.dockge.yaml` (web stack) and `compose.judge.yaml` (standalone `rust-judge`) are self-contained (inline `nginx.conf`, shared host `PROBLEMS_DIR`, no `judge.yml` file required):
 
-1. Wait for the **Publish Docker Images (GHCR)** GitHub Actions workflow to push `judge-me-api`, `judge-me-frontend`, and `judge-me-judge`.
-2. Either set the 3 packages to **Public** under GitHub → **Packages**, or run `docker login ghcr.io` once on the server with a PAT (`read:packages`).
-3. Paste `compose.dockge.yaml` and your `.env` (based on `.env.dockge.example`) into Dockge, then click **Deploy**.
+1. Ensure the GHCR packages `judge-me-api`, `judge-me-frontend`, and `judge-me-judge` are **Public** under GitHub → **Packages**, or run `docker login ghcr.io` once on the server with a PAT (`read:packages`).
+2. Deploy the web stack using `compose.dockge.yaml` and `.env` (based on `.env.dockge.example`).
+3. Deploy the judge stack separately using `compose.judge.yaml` and `.env` (based on `.env.judge.example`).
 
 ## Development & Tests
 

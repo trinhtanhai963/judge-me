@@ -19,6 +19,7 @@ vnoj/
 !.env.example
 !.env.prod.example
 !.env.dockge.example
+!.env.judge.example
 *.pem
 *.key
 

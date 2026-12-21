@@ -686,6 +686,9 @@ export interface JudgeListResponse {
 
 export interface JudgeCreateResponse {
   judge: JudgeListItem
+  judges?: JudgeListItem[]
+  name?: string
+  workers?: number
   auth_key: string
 }
 
