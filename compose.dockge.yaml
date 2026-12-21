@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       POSTGRES_DB: ${DB_NAME:-vnoj}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - ${DB_DATA_DIR:-/opt/judge-me/postgres}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-vnoj}"]
       interval: 5s
@@ -18,7 +18,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     volumes:
-      - redisdata:/data
+      - ${REDIS_DATA_DIR:-/opt/judge-me/redis}:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -32,7 +32,7 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-judgeme}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:?RABBITMQ_PASS must be set}
     volumes:
-      - rabbitdata:/var/lib/rabbitmq
+      - ${RABBITMQ_DATA_DIR:-/opt/judge-me/rabbitmq}:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -141,8 +141,3 @@ configs:
         location ~ ^/(api/|s/|health$|sitemap\.xml$|rss\.xml$) { proxy_pass http://api:8080; proxy_read_timeout 120s; }
         location / { proxy_pass http://frontend:3000; }
       }
-
-volumes:
-  pgdata:
-  redisdata:
-  rabbitdata:
