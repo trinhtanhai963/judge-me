@@ -37,21 +37,9 @@ services:
       timeout: 5s
       retries: 20
 
-  migrate:
-    image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-api:${IMAGE_TAG:-latest}
-    command: ["/usr/local/bin/migrate", "up"]
-    environment:
-      DB_HOST: db
-      DB_USER: ${DB_USER:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
-      DB_NAME: ${DB_NAME:-vnoj}
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: "no"
-
   api:
     image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-api:${IMAGE_TAG:-latest}
+    command: ["sh", "-c", "/usr/local/bin/migrate up && exec /usr/local/bin/api"]
     restart: unless-stopped
     environment:
       APP_ENV: production
@@ -71,12 +59,12 @@ services:
     volumes:
       - ${PROBLEMS_DIR:-/opt/judge-me/problems}:/problems
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
       interval: 5s
