@@ -1,0 +1,226 @@
+services:
+  db:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      POSTGRES_DB: ${DB_NAME:-vnoj}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-vnoj}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:?RABBITMQ_PASS must be set}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-api:${IMAGE_TAG:-latest}
+    command: ["/usr/local/bin/migrate", "up"]
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_NAME: ${DB_NAME:-vnoj}
+      DB_SSLMODE: disable
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${BRIDGE_BIND:-127.0.0.1}:${BRIDGE_PORT:-1506}:1506"
+    environment:
+      APP_ENV: production
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_NAME: ${DB_NAME:-vnoj}
+      DB_SSLMODE: disable
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      RABBITMQ_URI: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASS:?RABBITMQ_PASS must be set}@rabbitmq:5672/
+      STORAGE_BASE_PATH: /problems
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      HTTP_CORS_ORIGINS: ${HTTP_CORS_ORIGINS:-http://localhost}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      SITE_NAME: ${SITE_NAME:-judge-me}
+      SITE_URL: ${SITE_URL:-http://localhost}
+      OAUTH_GOOGLE_CLIENT_ID: ${OAUTH_GOOGLE_CLIENT_ID:-}
+      OAUTH_GOOGLE_CLIENT_SECRET: ${OAUTH_GOOGLE_CLIENT_SECRET:-}
+      OAUTH_GITHUB_CLIENT_ID: ${OAUTH_GITHUB_CLIENT_ID:-}
+      OAUTH_GITHUB_CLIENT_SECRET: ${OAUTH_GITHUB_CLIENT_SECRET:-}
+      OAUTH_ALLOWED_REDIRECT_BASE: ${OAUTH_ALLOWED_REDIRECT_BASE:-}
+      MOSS_ENABLED: ${MOSS_ENABLED:-false}
+      MOSS_USER_ID: ${MOSS_USER_ID:-}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      WEBAUTHN_RP_DISPLAY_NAME: ${WEBAUTHN_RP_DISPLAY_NAME:-judge-me}
+      WEBAUTHN_RP_ORIGINS: ${WEBAUTHN_RP_ORIGINS:-}
+    volumes:
+      - problems:/problems
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-frontend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      NUXT_API_BASE: http://api:8080
+    depends_on:
+      api:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${PUBLIC_PORT:-80}:80"
+    configs:
+      - source: nginx_conf
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+
+  rust-judge:
+    image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-judge:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    privileged: true
+    environment:
+      JUDGE_SANDBOX: isolate
+      PROBLEM_ROOT: /problems
+      JUDGE_ID: ${JUDGE_ID:-hgoj}
+      JUDGE_KEY: ${JUDGE_KEY:-}
+      JUDGE_WORKERS: ${JUDGE_WORKERS:-1}
+      JUDGE_BOX_ID_BASE: ${JUDGE_BOX_ID_BASE:-0}
+      JUDGE_MAX_BOXES: ${JUDGE_MAX_BOXES:-1000}
+      JUDGE_MAX_CONCURRENT_COMPILES: ${JUDGE_MAX_CONCURRENT_COMPILES:-0}
+      JUDGE_MAX_CONCURRENT_RUNS: ${JUDGE_MAX_CONCURRENT_RUNS:-0}
+      JUDGE_WORKER_IDS: ${JUDGE_WORKER_IDS:-}
+      JUDGE_WORKER_KEYS: ${JUDGE_WORKER_KEYS:-}
+      JUDGE_CPU_PINNING: ${JUDGE_CPU_PINNING:-false}
+      JUDGE_WORKER_CPUS: ${JUDGE_WORKER_CPUS:-}
+      JUDGE_COMPILE_CPUS: ${JUDGE_COMPILE_CPUS:-}
+      JUDGE_SHUTDOWN_TIMEOUT: ${JUDGE_SHUTDOWN_TIMEOUT:-30}
+      RUST_JUDGE_CHECKER_CACHE_DIR: ${RUST_JUDGE_CHECKER_CACHE_DIR:-/var/cache/rust-judge-checkers}
+      RUST_JUDGE_CHECKER_CACHE_MAX_BYTES: ${RUST_JUDGE_CHECKER_CACHE_MAX_BYTES:-268435456}
+    volumes:
+      - problems:/problems:ro
+    command: ["--host", "api", "--port", "1506"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+configs:
+  nginx_conf:
+    content: |
+      server {
+          listen 80;
+          server_name _;
+
+          client_max_body_size 132m;
+
+          location /api/ {
+              proxy_pass http://api:8080;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Real-IP $$remote_addr;
+              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+              proxy_read_timeout 120s;
+          }
+
+          location /ws/ {
+              proxy_pass http://api:8080;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $$http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Real-IP $$remote_addr;
+              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+              proxy_read_timeout 3600s;
+          }
+
+          location = /health {
+              proxy_pass http://api:8080;
+              proxy_set_header Host $$http_host;
+          }
+
+          location = /sitemap.xml {
+              proxy_pass http://api:8080;
+              proxy_set_header Host $$http_host;
+          }
+
+          location = /rss.xml {
+              proxy_pass http://api:8080;
+              proxy_set_header Host $$http_host;
+          }
+
+          location /s/ {
+              proxy_pass http://api:8080;
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Real-IP $$remote_addr;
+              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+          }
+
+          location / {
+              proxy_pass http://frontend:3000;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Real-IP $$remote_addr;
+              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+          }
+      }
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:
+  problems:
