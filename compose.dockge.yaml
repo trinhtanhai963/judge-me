@@ -34,7 +34,7 @@ services:
     volumes:
       - ${RABBITMQ_DATA_DIR:-/opt/judge-me/rabbitmq}:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -90,9 +90,10 @@ services:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
       retries: 10
+      start_period: 15s
 
   frontend:
     image: ${REGISTRY_PREFIX:-ghcr.io/trinhtanhai963}/judge-me-frontend:${IMAGE_TAG:-latest}
