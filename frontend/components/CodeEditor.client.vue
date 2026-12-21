@@ -23,11 +23,13 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const { theme: siteTheme } = useTheme()
 
 const container = ref<HTMLElement | null>(null)
+let resizeObserver: ResizeObserver | null = null
 let editor: { setValue(v: string, cursor?: number): void
   getValue(): string
   session: { setMode(m: string): void }
   setTheme(t: string): void
   setReadOnly(r: boolean): void
+  resize(): void
   destroy(): void
   container: HTMLElement
   on(ev: string, cb: () => void): void } | null = null
@@ -78,10 +80,20 @@ onMounted(async () => {
   editor!.on('change', () => {
     emit('update:modelValue', editor!.getValue())
   })
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (container.value && container.value.offsetWidth > 0) {
+        editor?.resize()
+      }
+    })
+    resizeObserver.observe(container.value)
+  }
   ready.value = true
 })
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
   editor?.destroy()
   editor = null
 })

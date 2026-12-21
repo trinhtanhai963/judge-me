@@ -366,6 +366,8 @@ export interface SubmissionDetailResponse {
 export interface SubmitResponse {
   message: string
   submission_id: number
+  contest_key?: string
+  contest_id?: number | null
 }
 
 // ---------------------------------------------------------------------------
@@ -601,6 +603,8 @@ export interface ContestRankingResponse {
   contest: ContestItem
   problems: ContestProblem[]
   rankings: RankingEntry[]
+  available_organizations: string[]
+  total_ac: Record<string, number>
   total: number
   page: number
   per_page: number

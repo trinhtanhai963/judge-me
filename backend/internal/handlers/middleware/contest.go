@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"database/sql"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -32,7 +34,7 @@ type CurrentParticipation struct {
 // Profile.update_contest() (judge/models/profile.py:476), drops it once the
 // participant's own window has closed. Without this the user stays "in" a
 // contest forever and submissions keep being attributed to it.
-func ContestMiddleware(repo *repositories.Queries, logger *slog.Logger) fiber.Handler {
+func ContestMiddleware(db *sql.DB, logger *slog.Logger) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		c.Locals(LocalParticipation, (*CurrentParticipation)(nil))
 
@@ -41,41 +43,27 @@ func ContestMiddleware(repo *repositories.Queries, logger *slog.Logger) fiber.Ha
 			return c.Next()
 		}
 
-		var user *repositories.User
-		if cached, ok := c.Locals(LocalUser).(*repositories.User); ok && cached != nil {
-			user = cached
-		} else {
-			u, err := repo.GetUserByID(c.Context(), userID)
-			if err != nil {
-				return c.Next()
-			}
-			user = &u
-		}
-		if user.CurrentContestID == nil {
+		if user, _ := c.Locals(LocalUser).(*repositories.User); user != nil && user.CurrentContestID == nil {
 			return c.Next()
 		}
 
-		cur, err := repo.GetCurrentContestForUser(c.Context(), *user.CurrentContestID)
+		var cur CurrentParticipation
+		var window participation.Window
+		err := db.QueryRowContext(c.Context(), `
+			SELECT cp.id, c.id, c.key, c.name, c.start_time, c.end_time,
+			       (EXTRACT(EPOCH FROM c.time_limit) * 1000000)::bigint, cp.real_start, COALESCE(cp.virtual, 0)
+			FROM users u
+			JOIN contest_participations cp ON cp.id = u.current_contest_id AND cp.user_id = u.id
+			JOIN contests c ON c.id = cp.contest_id
+			WHERE u.id = $1 AND cp.is_disqualified = FALSE`, userID).Scan(
+			&cur.ID, &cur.ContestID, &cur.ContestKey, &cur.ContestName, &window.ContestStart,
+			&window.ContestEnd, &window.TimeLimitMicros, &window.RealStart, &window.Virtual)
 		if err != nil {
-			// Participation vanished (contest deleted): clear the stale pointer.
-			_ = repo.SetUserCurrentContest(c.Context(), repositories.SetUserCurrentContestParams{
-				ID:               userID,
-				CurrentContestID: nil,
-			})
+			if !errors.Is(err, sql.ErrNoRows) {
+				logger.Warn("failed to resolve current participation", "user_id", userID, "err", err)
+				c.Locals("participation_lookup_failed", true)
+			}
 			return c.Next()
-		}
-
-		var virtual int32
-		if cur.Virtual != nil {
-			virtual = *cur.Virtual
-		}
-
-		window := participation.Window{
-			ContestStart:    cur.StartTime,
-			ContestEnd:      cur.EndTime,
-			TimeLimitMicros: cur.TimeLimit,
-			RealStart:       cur.RealStart,
-			Virtual:         virtual,
 		}
 
 		now := time.Now()
@@ -85,27 +73,29 @@ func ContestMiddleware(repo *repositories.Queries, logger *slog.Logger) fiber.Ha
 			// submissions counting — if this fires unexpectedly, the window maths
 			// is wrong, not the user.
 			logger.Info("participation window closed; leaving contest",
-				"user_id", userID, "contest", cur.Key, "virtual", virtual,
-				"real_start", cur.RealStart, "window_end", window.End(), "now", now)
-			_ = repo.SetUserCurrentContest(c.Context(), repositories.SetUserCurrentContestParams{
-				ID:               userID,
-				CurrentContestID: nil,
-			})
+				"user_id", userID, "contest", cur.ContestKey, "virtual", window.Virtual,
+				"real_start", window.RealStart, "window_end", window.End(), "now", now)
+			if _, err := db.ExecContext(c.Context(), `UPDATE users SET current_contest_id = NULL
+				WHERE id = $1 AND current_contest_id = $2`, userID, cur.ID); err != nil {
+				logger.Warn("failed to clear expired participation", "user_id", userID, "err", err)
+			}
 			return c.Next()
 		}
 
-		c.Locals(LocalParticipation, &CurrentParticipation{
-			ID:               *user.CurrentContestID,
-			ContestID:        cur.ID,
-			ContestKey:       cur.Key,
-			ContestName:      cur.Name,
-			Virtual:          virtual,
-			RealStart:        cur.RealStart,
-			EndTime:          window.End(),
-			SecondsRemaining: int64(window.Remaining(now).Seconds()),
-		})
+		if window.Started(now) {
+			cur.Virtual = window.Virtual
+			cur.RealStart = window.RealStart
+			cur.EndTime = window.End()
+			cur.SecondsRemaining = int64(window.Remaining(now).Seconds())
+			c.Locals(LocalParticipation, &cur)
+		}
 		return c.Next()
 	}
+}
+
+// ParticipationLookupFailed distinguishes an unavailable scope from a standalone request.
+func ParticipationLookupFailed(c *fiber.Ctx) bool {
+	return c.Locals("participation_lookup_failed") == true
 }
 
 // Participation returns the contest the requester is in, or nil.

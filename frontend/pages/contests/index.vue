@@ -141,7 +141,7 @@ const allContests = computed(() => data.value?.contests ?? [])
                     </div>
                   </td>
                   <td>
-                    <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count }}</NuxtLink>
+                    <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count ?? '—' }}</NuxtLink>
                   </td>
                   <td>
                     <NuxtLink :to="`/contests/${c.key}`" class="unselectable button full participate-button join-warning">
@@ -186,7 +186,7 @@ const allContests = computed(() => data.value?.contests ?? [])
                       </div>
                     </td>
                     <td>
-                      <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count }}</NuxtLink>
+                      <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count ?? '—' }}</NuxtLink>
                     </td>
                     <td>
                       <NuxtLink :to="`/contests/${c.key}`" class="unselectable button full participate-button join-warning">
@@ -230,7 +230,7 @@ const allContests = computed(() => data.value?.contests ?? [])
                       </div>
                     </td>
                     <td>
-                      <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count }}</NuxtLink>
+                      <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count ?? '—' }}</NuxtLink>
                     </td>
                     <td>
                       <NuxtLink :to="`/contests/${c.key}`" class="unselectable button full participate-button">
@@ -273,10 +273,10 @@ const allContests = computed(() => data.value?.contests ?? [])
                 <tr v-if="pending && !data">
                   <td colspan="3" class="text-center">Đang tải...</td>
                 </tr>
-                <tr v-else-if="!pastContests.length && !allContests.length">
+                <tr v-else-if="!pastContests.length">
                   <td colspan="3" class="text-center">Không có kỳ thi nào</td>
                 </tr>
-                <tr v-for="c in (pastContests.length ? pastContests : allContests)" :key="c.id">
+                <tr v-for="c in pastContests" :key="c.id">
                   <td>
                     <div class="contest-block">
                       <NuxtLink :to="`/contests/${c.key}`" class="contest-list-title">
@@ -297,7 +297,7 @@ const allContests = computed(() => data.value?.contests ?? [])
                     </div>
                   </td>
                   <td>
-                    <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count }}</NuxtLink>
+                    <NuxtLink :to="`/contests/${c.key}/ranking`">{{ c.user_count ?? '—' }}</NuxtLink>
                   </td>
                   <td>
                     <NuxtLink :to="`/contests/${c.key}`" class="unselectable button full participate-button">

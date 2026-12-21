@@ -66,6 +66,12 @@ export function formatTime(seconds: number | null): string {
   return `${seconds.toFixed(2)}s`
 }
 
+/** Two decimals max with trailing zeros stripped (e.g. `1.50s` -> `1.5s`). */
+export function formatCompactTime(seconds: number | null): string {
+  if (seconds === null) return '—'
+  return `${Number(seconds.toFixed(2))}s`
+}
+
 /**
  * Format memory with 2 decimal places and 'MB' unit.
  */
@@ -73,6 +79,13 @@ export function formatMemory(kb: number | null): string {
   if (kb === null) return '—'
   const mb = kb / 1024
   return `${mb.toFixed(2)} MB`
+}
+
+/** Format memory in MiB with up to 2 decimals, stripping trailing zeros. */
+export function formatCompactMemory(kb: number | null): string {
+  if (kb === null) return '—'
+  const mb = kb / 1024
+  return `${Number(mb.toFixed(2))} MB`
 }
 
 /**

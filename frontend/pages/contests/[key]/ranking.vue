@@ -11,18 +11,24 @@ const api = useApi()
 const PER_PAGE = 50
 const key = computed(() => String(route.params.key))
 const page = computed(() => Math.max(1, Number(route.query.page) || 1))
-const { user, fetchMe } = useAuth()
+const { user } = useAuth()
 const isStaff = computed(() => Boolean(user.value?.is_staff))
 const showUnfrozen = ref(false)
+const selectedOrgs = ref<string[]>([])
+const showVirtual = ref(true)
+const rankingQuery = computed(() => ({
+  unfrozen: showUnfrozen.value ? '1' : undefined,
+  organizations: selectedOrgs.value.length ? JSON.stringify(selectedOrgs.value) : undefined,
+  hide_virtual: showVirtual.value ? undefined : '1',
+}))
 
 const { data: rankingData, error, refresh } = await useAsyncData(
-  () => `contest-ranking-${key.value}-${page.value}`,
+  () => `contest-ranking-${key.value}-${page.value}-${JSON.stringify(rankingQuery.value)}`,
   () => api.get<RankingResponse>(`/contests/${key.value}/ranking`, {
     page: page.value,
     per_page: PER_PAGE,
-    unfrozen: showUnfrozen.value ? '1' : undefined,
+    ...rankingQuery.value,
   }),
-  { watch: [showUnfrozen, page] },
 )
 
 const total = computed(() => rankingData.value?.total ?? 0)
@@ -66,51 +72,26 @@ function dismissFrozenBanner() {
 }
 
 const { inThisContest } = useContestState(key)
+const now = useState('contest-clock', () => Date.now())
 const isEnded = computed(() =>
-  Boolean(contest.value && new Date(contest.value.end_time).getTime() < Date.now()),
+  Boolean(contest.value && now.value >= Date.parse(contest.value.end_time)),
 )
-
-const joining = ref(false)
-
-async function contestAction(path: string) {
-  joining.value = true
-  try {
-    await api.post(`/contests/${key.value}/${path}`)
-    await fetchMe()
-    await refresh()
-  } finally {
-    joining.value = false
-  }
-}
 
 useHead(() => ({
   title: contest.value ? `${contest.value.name} - Bảng xếp hạng` : 'Bảng xếp hạng',
 }))
 
 const showOrgFilter = ref(false)
-const selectedOrgs = ref<string[]>([])
 const showFullInfo = ref(false)
-const showVirtual = ref(true)
+const availableOrgs = computed(() => rankingData.value?.available_organizations ?? [])
 
-const availableOrgs = computed(() => {
-  const set = new Set<string>()
-  rankings.value.forEach((r) => {
-    if (r.organization) set.add(r.organization)
-  })
-  return Array.from(set).sort()
-})
-
-const filteredRankings = computed(() => {
-  return rankings.value.filter((r) => {
-    if (!showVirtual.value && r.is_virtual) return false
-    if (selectedOrgs.value.length && (!r.organization || !selectedOrgs.value.includes(r.organization))) return false
-    return true
-  })
+watch([selectedOrgs, showVirtual], () => {
+  if (page.value !== 1) router.replace({ query: { ...route.query, page: undefined } })
 })
 
 function getScoreCellClass(sol?: RankingSolution) {
   if (!sol) return ''
-  if (sol.is_frozen && (sol.pending ?? 0) > 0) return 'pending'
+  if ((sol.pending ?? 0) > 0 && (sol.is_frozen || !sol.is_full)) return 'pending'
   if (sol.is_pretest) {
     if (sol.is_full) return 'pretest-full-score'
     if (sol.is_partial) return 'pretest-partial-score'
@@ -146,20 +127,12 @@ function formatICPCSub(sol: RankingSolution) {
   if (sol.is_full) {
     return tries > 1 ? `+${tries - 1}` : '+'
   }
+  if (sol.is_partial) return String(sol.points)
   if (tries > 0) return `-${tries}`
   return '0'
 }
 
-const totalAC = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const p of problems.value) counts[p.problem_code] = 0
-  for (const r of filteredRankings.value) {
-    for (const p of problems.value) {
-      if (r.solutions?.[p.problem_code]?.is_full) counts[p.problem_code]!++
-    }
-  }
-  return counts
-})
+const totalAC = computed(() => rankingData.value?.total_ac ?? {})
 
 const exportingCSV = ref(false)
 
@@ -168,6 +141,7 @@ async function exportCSV() {
   if (exportingCSV.value) return
   exportingCSV.value = true
   try {
+    const query = rankingQuery.value
     const pageLimit = 100
     const allEntries = []
     let p = 1
@@ -176,7 +150,7 @@ async function exportCSV() {
       const resp = await api.get<RankingResponse>(`/contests/${key.value}/ranking`, {
         page: p,
         per_page: pageLimit,
-        unfrozen: showUnfrozen.value ? '1' : undefined,
+        ...query,
       })
       allEntries.push(...(resp.rankings ?? []))
       const count = resp.total ?? allEntries.length
@@ -184,13 +158,8 @@ async function exportCSV() {
       if (!(resp.rankings?.length)) break
       p++
     }
-    const filteredAll = allEntries.filter((r) => {
-      if (!showVirtual.value && r.is_virtual) return false
-      if (selectedOrgs.value.length && (!r.organization || !selectedOrgs.value.includes(r.organization))) return false
-      return true
-    })
     const headers = ['Rank', 'Username', 'Full Name', 'Organization', 'Score', ...problems.value.map(pr => pr.problem_code)]
-    const rows = filteredAll.map(r => [
+    const rows = allEntries.map(r => [
       r.rank,
       `"${r.username}"`,
       `"${(r.full_name || '').replaceAll('"', '""')}"`,
@@ -228,10 +197,6 @@ const { connected } = useJudgeStream(
       active-tab="ranking"
       :in-contest="inThisContest"
       :ended="isEnded"
-      :joining="joining"
-      @join="contestAction('join')"
-      @leave="contestAction('leave')"
-      @virtual="contestAction('virtual')"
     />
 
     <div id="content-body">
@@ -246,17 +211,22 @@ const { connected } = useJudgeStream(
 
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em; margin-bottom: 1.25em">
         <div id="org-dropdown-check-list" style="position: relative;">
-          <button id="filter-by-organization-button" class="inline-button" @click="showOrgFilter = !showOrgFilter">
+          <button
+            id="filter-by-organization-button"
+            class="inline-button"
+            style="display: inline-flex; align-items: center; gap: 5px;"
+            @click="showOrgFilter = !showOrgFilter"
+          >
             <i class="tab-icon fa fa-filter"></i>
             <b>Lọc</b>
           </button>
 
-          <div v-if="showOrgFilter" id="org-check-list-wrapper" style="display: block; position: absolute; z-index: 10;">
+          <div v-if="showOrgFilter" id="org-check-list-wrapper" class="org-filter-popup">
             <div>
               <button id="apply-organization-filter" class="inline-button filter-checklist-button" @click="showOrgFilter = false">Lưu</button>
               <button id="clear-organization-filter" class="inline-button filter-checklist-button" @click="selectedOrgs = []">Xóa</button>
             </div>
-            <select id="org-check-list" multiple v-model="selectedOrgs" style="width: 200px; height: 100px;">
+            <select id="org-check-list" aria-label="Lọc theo đơn vị" multiple v-model="selectedOrgs" style="width: 200px; height: 100px;">
               <option v-for="org in availableOrgs" :key="org" :value="org">{{ org }}</option>
             </select>
           </div>
@@ -285,9 +255,10 @@ const { connected } = useJudgeStream(
             <tr>
               <th class="header rank">#</th>
               <th class="header username">Thí sinh</th>
-              <th class="header points">{{ isICPC ? 'Giải / Phạt' : 'Điểm' }}</th>
+              <th class="header points">Điểm</th>
+              <th v-if="isICPC" class="header points">Phạt</th>
               <th v-for="(p, idx) in problems" :key="p.problem_code" class="points header">
-                <NuxtLink :to="`/problems/${p.problem_code}`" :title="p.problem_name">
+                <NuxtLink :to="inThisContest ? `/contests/${key}/problems/${p.problem_code}` : `/problems/${p.problem_code}`" :title="p.problem_name">
                   {{ p.short_name || (isICPC ? problemLabel(idx) : p.problem_code) }}
                   <div v-if="!isICPC" class="point-denominator">{{ p.points }}</div>
                   <div class="problem-code" style="display: none">{{ p.problem_code }}</div>
@@ -296,11 +267,11 @@ const { connected } = useJudgeStream(
             </tr>
           </thead>
           <tbody>
-            <tr v-if="!filteredRankings.length">
-              <td :colspan="3 + problems.length" class="text-center">Chưa có bảng xếp hạng</td>
+            <tr v-if="!rankings.length">
+              <td :colspan="(isICPC ? 4 : 3) + problems.length" class="text-center">Chưa có bảng xếp hạng</td>
             </tr>
             <tr
-              v-for="(r, index) in filteredRankings"
+              v-for="(r, index) in rankings"
               :key="`${r.user_id}-${r.virtual ?? 0}`"
               :id="`user-${r.username}`"
               :class="{ disqualified: r.is_disqualified }"
@@ -326,10 +297,13 @@ const { connected } = useJudgeStream(
                   </div>
                 </div>
               </td>
-              <td class="user-points">
+              <template v-if="isICPC">
+                <td class="user-points"><b>{{ r.score }}</b></td>
+                <td class="user-points icpc-penalty">{{ Math.round(r.time_taken) }}</td>
+              </template>
+              <td v-else class="user-points">
                 <b>{{ r.score }}</b>
-                <div v-if="isICPC" class="icpc-penalty">{{ Math.round(r.time_taken) }}</div>
-                <div v-else-if="r.time_taken" class="solving-time">{{ formatDuration(r.time_taken) }}</div>
+                <div v-if="r.time_taken" class="solving-time">{{ formatDuration(r.time_taken) }}</div>
               </td>
               <td
                 v-for="p in problems"
@@ -337,7 +311,7 @@ const { connected } = useJudgeStream(
                 :class="getScoreCellClass(r.solutions?.[p.problem_code])"
               >
                 <template v-if="r.solutions && r.solutions[p.problem_code]">
-                  <template v-if="r.solutions[p.problem_code]!.is_frozen && (r.solutions[p.problem_code]!.pending ?? 0) > 0">
+                  <template v-if="(r.solutions[p.problem_code]!.pending ?? 0) > 0 && (r.solutions[p.problem_code]!.is_frozen || !r.solutions[p.problem_code]!.is_full)">
                     <span class="pending-count">? ({{ r.solutions[p.problem_code]!.pending }})</span>
                   </template>
                   <template v-else-if="isICPC">
@@ -369,8 +343,8 @@ const { connected } = useJudgeStream(
               </td>
             </tr>
 
-            <tr v-if="filteredRankings.length">
-              <td colspan="3">Total AC</td>
+            <tr v-if="rankings.length">
+              <td :colspan="isICPC ? 4 : 3">Total AC</td>
               <td v-for="p in problems" :key="p.problem_code" class="total-ac">
                 {{ totalAC[p.problem_code] ?? 0 }}
               </td>
@@ -424,5 +398,23 @@ const { connected } = useJudgeStream(
 .icpc-time,
 .pending-count {
   font-size: 0.85em;
+}
+
+#org-check-list-wrapper.org-filter-popup {
+  display: block;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  padding: 6px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+body[data-theme='dark'] #org-check-list-wrapper.org-filter-popup {
+  background: #222;
+  border-color: #444;
 }
 </style>

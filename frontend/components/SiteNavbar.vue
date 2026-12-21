@@ -296,7 +296,7 @@ async function onLogout() {
                 <span>
                   <img :src="gravatar(user?.email, 32)" height="24" width="24" alt="" /><span><span
                       class="nav-greeting-prefix"
-                      >{{ t('nav.greeting') }} </span
+                      >{{ t('nav.greeting') }}&nbsp;</span
                     ><b class="nav-greeting-name">{{ displayName }}</b
                     ><span class="nav-greeting-prefix">.</span></span>
                 </span>

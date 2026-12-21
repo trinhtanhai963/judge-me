@@ -12,6 +12,7 @@ import (
 	"vnoj-refresh/internal/cache"
 	"vnoj-refresh/internal/queue"
 	"vnoj-refresh/internal/repositories"
+	"vnoj-refresh/pkg/participation"
 )
 
 // Submission limits.
@@ -25,15 +26,16 @@ const (
 )
 
 var (
-	ErrEmptySource         = errors.New("source code is empty")
-	ErrSourceTooLong       = errors.New("source code exceeds the maximum length")
-	ErrProblemNotFound     = errors.New("problem not found")
-	ErrLanguageNotFound    = errors.New("unsupported language")
-	ErrLanguageNotAllowed  = errors.New("language is not allowed for this problem")
-	ErrUserBanned          = errors.New("you are banned from submitting to this problem")
+	ErrEmptySource               = errors.New("source code is empty")
+	ErrSourceTooLong             = errors.New("source code exceeds the maximum length")
+	ErrProblemNotFound           = errors.New("problem not found")
+	ErrLanguageNotFound          = errors.New("unsupported language")
+	ErrLanguageNotAllowed        = errors.New("language is not allowed for this problem")
+	ErrUserBanned                = errors.New("you are banned from submitting to this problem")
 	ErrRateLimited               = errors.New("too many submissions, slow down")
 	ErrProblemInaccessible       = errors.New("you do not have access to this problem")
 	ErrContestContextUnavailable = errors.New("failed to resolve submission contest context")
+	ErrSubmissionContestConflict = errors.New("no active contest participation for this problem")
 )
 
 type SubmissionService struct {
@@ -60,84 +62,93 @@ func validateSource(source string) error {
 	return nil
 }
 
-// Submit validates and queues a new submission, returning its ID.
-func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCode, languageKey, source string, contestKey string, isStaff bool) (int32, error) {
+type SubmissionResult struct {
+	ID         int32
+	ContestID  *int32
+	ContestKey string
+}
+
+type submissionContest struct {
+	id, participationID, problemID int32
+	key                            string
+}
+
+// Lock the profile before reading the participation: a concurrent join or leave
+// must either finish first or wait until both submission rows have been saved.
+func resolveSubmissionContest(ctx context.Context, tx *sql.Tx, userID, problemID int32, contestKey string) (*submissionContest, error) {
+	var current *int32
+	if err := tx.QueryRowContext(ctx, `SELECT current_contest_id FROM users WHERE id = $1 FOR SHARE`, userID).Scan(&current); err != nil {
+		return nil, fmt.Errorf("%w: load user: %w", ErrContestContextUnavailable, err)
+	}
+	if current != nil {
+		contest := submissionContest{participationID: *current}
+		var window participation.Window
+		err := tx.QueryRowContext(ctx, `
+			SELECT c.id, c.key, p.id, c.start_time, c.end_time,
+			       (EXTRACT(EPOCH FROM c.time_limit) * 1000000)::bigint, cp.real_start, COALESCE(cp.virtual, 0)
+			FROM contest_participations cp
+			JOIN contests c ON c.id = cp.contest_id
+			JOIN contest_problems p ON p.contest_id = c.id
+			WHERE cp.id = $1 AND cp.user_id = $2 AND p.problem_id = $3 AND cp.is_disqualified = FALSE
+			FOR SHARE`, *current, userID, problemID).Scan(&contest.id, &contest.key, &contest.problemID,
+			&window.ContestStart, &window.ContestEnd, &window.TimeLimitMicros, &window.RealStart, &window.Virtual)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: load contest problem: %w", ErrContestContextUnavailable, err)
+		}
+		if err == nil && window.Virtual >= participation.Live && window.Open(time.Now()) {
+			return &contest, nil
+		}
+	}
+	// The key signals intent only. It cannot choose or veto the active contest.
+	if contestKey != "" {
+		return nil, ErrSubmissionContestConflict
+	}
+	return nil, nil
+}
+
+// Submit validates and queues a new submission, returning its committed scope.
+func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCode, languageKey, source string, contestKey string, isStaff bool) (*SubmissionResult, error) {
 	if err := validateSource(source); err != nil {
-		return 0, err
+		return nil, err
 	}
 
 	problem, err := s.repo.GetProblemByCode(ctx, problemCode)
 	if err != nil {
-		return 0, ErrProblemNotFound
+		return nil, ErrProblemNotFound
 	}
 	if problem.DeletedAt != nil && !isStaff {
-		return 0, ErrProblemNotFound
+		return nil, ErrProblemNotFound
 	}
 
-	accessible, err := s.perms.IsProblemAccessible(ctx, problem.ID, userID, isStaff)
-	if err != nil || !accessible {
-		return 0, ErrProblemInaccessible
-	}
-
-	// Contest association. Ported from judge/views/problem.py:329-345 +
-	// get_contest_problem() at :50 — the rule is deliberately simple: if the user
-	// is sitting in a contest (current_contest is set) and the problem belongs to
-	// THAT contest, the submission is a contest submission. There is no time
-	// check here on purpose: ContestMiddleware already cleared the participation
-	// if its window closed, so reaching this point means the window is open.
-	var contestID *int32
-	var contestProbID *int32
-	var participationID *int32
-
-	user, errU := s.repo.GetUserByID(ctx, userID)
-	if errU != nil {
-		return 0, fmt.Errorf("%w: load user %d: %w", ErrContestContextUnavailable, userID, errU)
-	}
-	if user.CurrentContestID != nil {
-		// users.current_contest_id stores a *participation* id, not a contest id.
-		part, errPart := s.repo.GetContestParticipationByID(ctx, *user.CurrentContestID)
-		if errPart != nil {
-			return 0, fmt.Errorf("%w: load participation %d: %w", ErrContestContextUnavailable, *user.CurrentContestID, errPart)
-		}
-		// An explicit contest_key that disagrees with the contest the user is
-		// actually in is ignored — they must join it first.
-		matched := true
-		if contestKey != "" {
-			var errMatch error
-			matched, errMatch = s.contestKeyMatches(ctx, contestKey, part.ContestID)
-			if errMatch != nil {
-				return 0, fmt.Errorf("%w: lookup contest %q: %w", ErrContestContextUnavailable, contestKey, errMatch)
-			}
-		}
-		if matched {
-			cProb, errCP := s.repo.GetContestProblemForSubmit(ctx, repositories.GetContestProblemForSubmitParams{
-				ContestID: part.ContestID,
-				ProblemID: problem.ID,
-			})
-			switch {
-			case errCP == nil:
-				contestID = &part.ContestID
-				contestProbID = &cProb.ContestProblemID
-				participationID = &part.ID
-			case errors.Is(errCP, sql.ErrNoRows):
-				// Normal: submitting a problem outside the contest while in one.
-				s.logger.Debug("submit: problem not in current contest",
-					"user_id", userID, "problem_id", problem.ID, "contest_id", part.ContestID)
-			default:
-				return 0, fmt.Errorf("%w: lookup contest problem: %w", ErrContestContextUnavailable, errCP)
-			}
-		}
-	}
-
-	language, err := s.repo.GetLanguageByKey(ctx, strings.ToUpper(languageKey))
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, ErrLanguageNotFound
+		return nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+	qtx := s.repo.WithTx(tx)
+	contest, err := resolveSubmissionContest(ctx, tx, userID, problem.ID, contestKey)
+	if err != nil {
+		return nil, err
+	}
+	result := &SubmissionResult{}
+	if contest != nil {
+		result.ContestID, result.ContestKey = &contest.id, contest.key
+	} else if !isStaff {
+		accessible, err := s.perms.isProblemAccessibleOutsideContest(ctx, tx, problem.ID, userID)
+		if err != nil || !accessible {
+			return nil, ErrProblemInaccessible
+		}
+	}
+
+	language, err := qtx.GetLanguageByKey(ctx, strings.ToUpper(languageKey))
+	if err != nil {
+		return nil, ErrLanguageNotFound
 	}
 
 	// An empty allow-list means every language is permitted.
-	allowed, err := s.repo.GetProblemAllowedLanguages(ctx, problem.ID)
+	allowed, err := qtx.GetProblemAllowedLanguages(ctx, problem.ID)
 	if err != nil {
-		return 0, fmt.Errorf("load allowed languages: %w", err)
+		return nil, fmt.Errorf("load allowed languages: %w", err)
 	}
 	if len(allowed) > 0 {
 		permitted := false
@@ -148,19 +159,19 @@ func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCod
 			}
 		}
 		if !permitted {
-			return 0, ErrLanguageNotAllowed
+			return nil, ErrLanguageNotAllowed
 		}
 	}
 
-	banned, err := s.repo.IsUserBannedFromProblem(ctx, repositories.IsUserBannedFromProblemParams{
+	banned, err := qtx.IsUserBannedFromProblem(ctx, repositories.IsUserBannedFromProblemParams{
 		ProblemID: problem.ID,
 		UserID:    userID,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("check problem ban: %w", err)
+		return nil, fmt.Errorf("check problem ban: %w", err)
 	}
 	if banned {
-		return 0, ErrUserBanned
+		return nil, ErrUserBanned
 	}
 
 	// Staff bypass the burst limit so rejudge tooling isn't throttled.
@@ -174,7 +185,7 @@ func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCod
 				}
 			} else {
 				// Cache error: fallback to SQL query
-				recent, errSql := s.repo.CountRecentSubmissionsByUser(ctx, repositories.CountRecentSubmissionsByUserParams{
+				recent, errSql := qtx.CountRecentSubmissionsByUser(ctx, repositories.CountRecentSubmissionsByUserParams{
 					UserID:        userID,
 					WindowSeconds: SubmitWindowSeconds,
 				})
@@ -183,7 +194,7 @@ func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCod
 				}
 			}
 		} else {
-			recent, err := s.repo.CountRecentSubmissionsByUser(ctx, repositories.CountRecentSubmissionsByUserParams{
+			recent, err := qtx.CountRecentSubmissionsByUser(ctx, repositories.CountRecentSubmissionsByUserParams{
 				UserID:        userID,
 				WindowSeconds: SubmitWindowSeconds,
 			})
@@ -192,50 +203,42 @@ func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCod
 			}
 		}
 		if limited {
-			return 0, ErrRateLimited
+			return nil, ErrRateLimited
 		}
 	}
 
-	// The submission row and its source must land together, or not at all.
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	qtx := s.repo.WithTx(tx)
 	sub, err := qtx.CreateSubmission(ctx, repositories.CreateSubmissionParams{
 		UserID:          userID,
 		ProblemID:       problem.ID,
 		LanguageID:      language.ID,
-		ContestObjectID: contestID,
+		ContestObjectID: result.ContestID,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("create submission: %w", err)
+		return nil, fmt.Errorf("create submission: %w", err)
 	}
 	if err := qtx.CreateSubmissionSource(ctx, repositories.CreateSubmissionSourceParams{
 		SubmissionID: sub.ID,
 		Source:       source,
 	}); err != nil {
-		return 0, fmt.Errorf("save source: %w", err)
+		return nil, fmt.Errorf("save source: %w", err)
 	}
 
-	if participationID != nil && contestProbID != nil {
-		if errPre := markContestSubmissionPretested(ctx, tx, *contestID, sub.ID); errPre != nil {
-			return 0, errPre
+	if contest != nil {
+		if errPre := markContestSubmissionPretested(ctx, tx, contest.id, sub.ID); errPre != nil {
+			return nil, errPre
 		}
 		_, err = qtx.CreateContestSubmission(ctx, repositories.CreateContestSubmissionParams{
-			ParticipationID: *participationID,
+			ParticipationID: contest.participationID,
 			SubmissionID:    sub.ID,
-			ProblemID:       *contestProbID,
+			ProblemID:       contest.problemID,
 			Points:          ptrFloat64(0),
 		})
 		if err != nil {
-			return 0, fmt.Errorf("create contest submission: %w", err)
+			return nil, fmt.Errorf("create contest submission: %w", err)
 		}
 		s.logger.Info("Submission attributed to contest",
-			"submission_id", sub.ID, "contest_id", *contestID,
-			"participation_id", *participationID, "contest_problem_id", *contestProbID)
+			"submission_id", sub.ID, "contest_id", contest.id,
+			"participation_id", contest.participationID, "contest_problem_id", contest.problemID)
 	} else {
 		// Not an error, but the usual cause of "my contest score did not move".
 		s.logger.Debug("Submission is not a contest submission",
@@ -243,9 +246,10 @@ func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCod
 	}
 
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit submission: %w", err)
+		return nil, fmt.Errorf("commit submission: %w", err)
 	}
 
+	result.ID = sub.ID
 	// Publish after commit: a queued task must always find its row.
 	if err := s.rmq.PublishSubmission(ctx, queue.SubmissionTask{
 		SubmissionID: int(sub.ID),
@@ -255,12 +259,12 @@ func (s *SubmissionService) Submit(ctx context.Context, userID int32, problemCod
 	}); err != nil {
 		// The row survives; an admin can rejudge it.
 		s.logger.Error("Failed to queue submission", "submission_id", sub.ID, "error", err)
-		return sub.ID, fmt.Errorf("queue submission: %w", err)
+		return result, fmt.Errorf("queue submission: %w", err)
 	}
 
 	s.logger.Info("Submission queued", "submission_id", sub.ID,
 		"user_id", userID, "problem", problem.Code, "language", language.Key)
-	return sub.ID, nil
+	return result, nil
 }
 
 // markContestSubmissionPretested checks whether the contest runs pretests only
@@ -328,19 +332,6 @@ func (s *SubmissionService) ReconcileOrphanedSubmissions(ctx context.Context, mi
 }
 
 // Rejudge resets a submission and puts it back on the queue.
-// contestKeyMatches reports whether the given key names the contest the user is
-// already in. Used only to reject a mismatched explicit contest_key.
-func (s *SubmissionService) contestKeyMatches(ctx context.Context, key string, contestID int32) (bool, error) {
-	contest, err := s.repo.GetContestByKey(ctx, key)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, err
-	}
-	return contest.ID == contestID, nil
-}
-
 func (s *SubmissionService) Rejudge(ctx context.Context, submissionID int32) error {
 	data, err := s.repo.GetSubmissionDataForJudge(ctx, submissionID)
 	if err != nil {

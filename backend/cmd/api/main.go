@@ -506,7 +506,7 @@ func main() {
 	// Doing it here (rather than per-endpoint) is what makes "am I in a contest"
 	// the same answer on every page, and is where an expired participation gets
 	// cleared.
-	api.Use(authn.Optional(), middleware.ContestMiddleware(repo, log))
+	api.Use(authn.Optional(), middleware.ContestMiddleware(db, log))
 	api.Get("/site-config", settingsHandler.Public)
 	api.Get("/setup/status", setupHandler.Status)
 	api.Post("/setup", setupHandler.Complete)

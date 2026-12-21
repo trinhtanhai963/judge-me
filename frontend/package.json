@@ -10,7 +10,7 @@
     "style": "node scripts/build-style.mjs",
     "postinstall": "nuxt prepare && node scripts/build-style.mjs",
     "typecheck": "nuxt typecheck",
-    "check": "node --experimental-strip-types scripts/check-gravatar.ts && node --experimental-strip-types scripts/check-rating.ts && node --experimental-strip-types scripts/check-submission.ts && node --experimental-strip-types scripts/check-activity.ts",
+    "check": "node --experimental-strip-types scripts/check-gravatar.ts && node --experimental-strip-types scripts/check-rating.ts && node --experimental-strip-types scripts/check-submission.ts && node --experimental-strip-types scripts/check-activity.ts && node --experimental-strip-types scripts/check-contest-routes.ts",
     "verify:ui": "node scripts/verify-ui.mjs"
   },
   "dependencies": {

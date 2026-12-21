@@ -76,7 +76,7 @@ async function copyCode() {
         <NuxtLink :to="`/src/${id}/raw`" target="_blank">Xem mã nguồn thô</NuxtLink>
       </div>
       <div v-if="isOwner">
-        <NuxtLink :to="`/problems/${sub.problem_code}/submit`">Nộp lại</NuxtLink>
+        <NuxtLink :to="`/problems/${sub.problem_code}/submit?resubmit=${id}`">Nộp lại</NuxtLink>
       </div>
       <div v-if="isStaff"><a href="#" @click.prevent="rejudge">Chấm lại</a></div>
 

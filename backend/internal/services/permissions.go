@@ -35,32 +35,11 @@ func (s *PermissionService) IsProblemAccessible(ctx context.Context, problemID, 
 		return true, nil
 	}
 	if s.db != nil {
-		var ok bool
-		err := s.db.QueryRowContext(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM problems p
-				WHERE p.id = $1 AND p.deleted_at IS NULL AND (
-					(p.is_public = TRUE AND COALESCE(p.is_organization_private, FALSE) = FALSE)
-					OR ($2 > 0 AND EXISTS(SELECT 1 FROM problem_authors pa WHERE pa.problem_id = p.id AND pa.user_id = $2))
-					OR ($2 > 0 AND EXISTS(SELECT 1 FROM problem_curators pc WHERE pc.problem_id = p.id AND pc.user_id = $2))
-					OR ($2 > 0 AND EXISTS(SELECT 1 FROM problem_testers pt WHERE pt.problem_id = p.id AND pt.user_id = $2))
-					OR ($2 > 0 AND p.is_organization_private = TRUE AND EXISTS(
-						SELECT 1 FROM organization_members om
-						WHERE om.organization_id = p.organization_id AND om.user_id = $2
-					))
-				)
-			)
-		`, problemID, userID).Scan(&ok)
-		if err != nil {
-			return false, err
+		ok, err := s.isProblemAccessibleOutsideContest(ctx, s.db, problemID, userID)
+		if err != nil || ok || userID == 0 {
+			return ok, err
 		}
-		if ok {
-			return true, nil
-		}
-		if userID > 0 {
-			return s.isProblemInCurrentContest(ctx, problemID, userID)
-		}
-		return false, nil
+		return s.isProblemInCurrentContest(ctx, problemID, userID)
 	}
 
 	if userID == 0 {
@@ -76,15 +55,35 @@ func (s *PermissionService) IsProblemAccessible(ctx context.Context, problemID, 
 	})
 }
 
+func (s *PermissionService) isProblemAccessibleOutsideContest(ctx context.Context, db repositories.DBTX, problemID, userID int32) (bool, error) {
+	var ok bool
+	err := db.QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM problems p
+				WHERE p.id = $1 AND p.deleted_at IS NULL AND (
+					(p.is_public = TRUE AND COALESCE(p.is_organization_private, FALSE) = FALSE)
+					OR ($2 > 0 AND EXISTS(SELECT 1 FROM problem_authors pa WHERE pa.problem_id = p.id AND pa.user_id = $2))
+					OR ($2 > 0 AND EXISTS(SELECT 1 FROM problem_curators pc WHERE pc.problem_id = p.id AND pc.user_id = $2))
+					OR ($2 > 0 AND EXISTS(SELECT 1 FROM problem_testers pt WHERE pt.problem_id = p.id AND pt.user_id = $2))
+					OR ($2 > 0 AND p.is_organization_private = TRUE AND EXISTS(
+						SELECT 1 FROM organization_members om
+						WHERE om.organization_id = p.organization_id AND om.user_id = $2
+					))
+				)
+			)
+		`, problemID, userID).Scan(&ok)
+	return ok, err
+}
+
 func (s *PermissionService) isProblemInCurrentContest(ctx context.Context, problemID, userID int32) (bool, error) {
 	var startTime, endTime, realStart time.Time
 	var timeLimit *int64
 	var virtual *int32
 
 	err := s.db.QueryRowContext(ctx, `
-		SELECT c.start_time, c.end_time, c.time_limit, cp.real_start, cp.virtual
+		SELECT c.start_time, c.end_time, (EXTRACT(EPOCH FROM c.time_limit) * 1000000)::bigint, cp.real_start, cp.virtual
 		FROM users u
-		JOIN contest_participations cp ON cp.id = u.current_contest_id
+		JOIN contest_participations cp ON cp.id = u.current_contest_id AND cp.user_id = u.id
 		JOIN contests c ON c.id = cp.contest_id
 		JOIN contest_problems cprob ON cprob.contest_id = c.id
 		WHERE u.id = $1

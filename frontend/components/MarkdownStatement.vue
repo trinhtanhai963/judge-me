@@ -26,34 +26,36 @@ function onClick(e: MouseEvent) {
 }
 
 onMounted(() => {
-  useHead({
-    script: [
-      {
-        key: 'mathjax-config',
-        innerHTML: `if (!window.MathJax) {
-          window.MathJax = {
-            loader: {
-              load: ['[tex]/color']
-            },
-            tex: {
-              packages: { '[+]': ['color'] },
-              inlineMath: [['~', '~'], ['\\\\\\\\(', '\\\\\\\\)']]
-            },
-            options: {
-              enableMenu: false
-            }
-          };
-        }`,
-        type: 'text/javascript',
-      },
-      {
-        key: 'mathjax',
-        src: 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.min.js',
-        async: true,
-        onload: () => typeset(),
-      },
-    ],
-  })
+  if (!document.querySelector('script[src*="mathjax"]')) {
+    useHead({
+      script: [
+        {
+          key: 'mathjax-config',
+          innerHTML: `if (!window.MathJax) {
+            window.MathJax = {
+              loader: {
+                load: ['[tex]/color']
+              },
+              tex: {
+                packages: { '[+]': ['color'] },
+                inlineMath: [['$', '$'], ['~', '~'], ['\\\\(', '\\\\)']]
+              },
+              options: {
+                enableMenu: false
+              }
+            };
+          }`,
+          type: 'text/javascript',
+        },
+        {
+          key: 'mathjax',
+          src: 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.min.js',
+          async: true,
+          onload: () => typeset(),
+        },
+      ],
+    })
+  }
   nextTick(typeset)
 })
 

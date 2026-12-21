@@ -100,6 +100,54 @@ func TestICPCFormatCalculate(t *testing.T) {
 	}
 }
 
+func TestICPCPrecisionAndFreeze(t *testing.T) {
+	start := time.Unix(0, 0)
+	freeze := start.Add(time.Minute)
+	s := GetFormat("icpc").Calculate(CalcOptions{StartTime: start, FrozenAt: &freeze, MaxPoints: map[int32]float64{1: 100, 2: 100, 3: 100}}, []ContestSubmissionItem{
+		{ContestProblemID: 1, SubmissionID: 1, Date: start, Points: 33.33, Result: "PAC"},
+		{ContestProblemID: 2, SubmissionID: 2, Date: start, Points: 33.33, Result: "PAC"},
+		{ContestProblemID: 3, SubmissionID: 3, Date: start.Add(59900 * time.Millisecond), Points: 99.6, Result: "PAC"},
+		{ContestProblemID: 3, SubmissionID: 4, Date: freeze, Points: 100, Result: "AC"},
+	})
+	if s.Score != 167 || s.FrozenScore != 166 || s.FormatData[1].Points != 33.33 {
+		t.Errorf("round only totals: live %v, frozen %v, cell %v", s.Score, s.FrozenScore, s.FormatData[1].Points)
+	}
+	cell := s.FormatData[3]
+	if !cell.IsFrozen || cell.FrozenPoints != 99.6 || cell.FrozenTime != 59.9 || cell.FrozenSubmissionID != 3 || s.FrozenCumtime != 0 {
+		t.Errorf("wrong pre-freeze result: %+v", cell)
+	}
+}
+
+func TestICPCIdenticalTimestamps(t *testing.T) {
+	start := time.Unix(0, 0)
+	at := start.Add(59900 * time.Millisecond)
+	s := GetFormat("icpc").Calculate(CalcOptions{StartTime: start}, []ContestSubmissionItem{
+		{ContestProblemID: 1, SubmissionID: 3, Date: at, Points: 100, Result: "AC"},
+		{ContestProblemID: 1, SubmissionID: 2, Date: at, Points: 100, Result: "AC"},
+		{ContestProblemID: 1, SubmissionID: 1, Date: at, Result: "WA"},
+	})
+	if c := s.FormatData[1]; c.Time != 59.9 || c.SubmissionID != 2 || c.Tries != 2 || s.Cumtime != 20 || s.Tiebreaker != 0 {
+		t.Fatalf("wrong first solve or penalty: %+v", s)
+	}
+}
+
+func TestICPCZeroPointLinksLatestCountedAttempt(t *testing.T) {
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	s := GetFormat("icpc").Calculate(CalcOptions{
+		StartTime: start,
+		Precision: 0,
+		Config:    map[string]any{"penalty": 20},
+	}, []ContestSubmissionItem{
+		{ContestProblemID: 1, SubmissionID: 10, Points: 0, Date: start.Add(5 * time.Minute), Status: "CE", Result: "CE"},
+		{ContestProblemID: 1, SubmissionID: 11, Points: 0, Date: start.Add(10 * time.Minute), Status: "D", Result: "WA"},
+		{ContestProblemID: 1, SubmissionID: 12, Points: 0, Date: start.Add(15 * time.Minute), Status: "D", Result: "WA"},
+	})
+	cell := s.FormatData[1]
+	if cell.Tries != 2 || cell.SubmissionID != 12 || cell.Time != 15*60 {
+		t.Fatalf("got %+v, want tries=2 submission_id=12 time=900", cell)
+	}
+}
+
 func TestIOI16FormatSubtaskMaxing(t *testing.T) {
 	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	fmt := GetFormat("ioi16")

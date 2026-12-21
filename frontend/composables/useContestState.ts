@@ -1,3 +1,10 @@
+import type { ContestProblem } from '~/types/api'
+
+// Filled by route middleware before rendering problem and submission pages.
+export function useContestProblems() {
+  return useState<{ id: number, problems: ContestProblem[] } | null>('contest:problems', () => null)
+}
+
 /**
  * The contest the user is sitting in, for the whole app.
  *
@@ -14,13 +21,14 @@ export function useContestState(contestKey?: MaybeRefOrGetter<string>) {
   const current = computed(() => user.value?.current_contest ?? null)
 
   /** In *some* contest. */
-  const inAnyContest = computed(() => current.value !== null)
+  const now = useState('contest-clock', () => Date.now())
+  const inAnyContest = computed(() => !!current.value && Date.parse(current.value.end_time) > now.value)
 
   /** In *this* contest — the check the join/leave button needs. */
   const inThisContest = computed(() => {
     const key = contestKey === undefined ? undefined : toValue(contestKey)
     if (!key || !current.value) return false
-    return current.value.key === key
+    return inAnyContest.value && current.value.key === key
   })
 
   const isVirtual = computed(() => (current.value?.virtual ?? 0) !== 0)

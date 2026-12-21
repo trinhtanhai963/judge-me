@@ -3,6 +3,7 @@
 // base.scss styles against — #page-container paints the page background and
 // side borders, #content sets the 52px offset under the fixed navbar, and the
 // footer is absolutely positioned against #page-container.
+const { theme } = useTheme()
 </script>
 
 <template>
@@ -18,7 +19,7 @@
     <SiteNavbar />
     <ContestInfoBanner />
 
-    <div id="page-container">
+    <div id="page-container" :data-theme="theme">
       <br />
       <main id="content">
         <!-- Pages render their own title row: either <h2>+<hr> or a .tabs bar,
@@ -53,6 +54,12 @@
   min-height: 40px;
   padding: 0 10px 8px;
   line-height: 1.4;
+}
+
+#page-container[data-theme='dark'] footer,
+#page-container[data-theme='dark'] #footer-content,
+#page-container[data-theme='dark'] footer a {
+  color: #b5b5b5 !important;
 }
 
 @media (max-width: 600px) {

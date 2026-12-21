@@ -66,6 +66,10 @@ func hasActivityAtOrAfter(items []ContestSubmissionItem, cpID int32, frozenAt ti
 	return false
 }
 
+func submittedBefore(a, b ContestSubmissionItem) bool {
+	return a.Date.Before(b.Date) || (a.Date.Equal(b.Date) && a.SubmissionID < b.SubmissionID)
+}
+
 func computeICPCWindow(startTime time.Time, precision, penaltyMin int, items []ContestSubmissionItem, before *time.Time) (FormatData, float64, float64, float64) {
 	byProb := make(map[int32][]ContestSubmissionItem)
 	for _, item := range items {
@@ -82,8 +86,22 @@ func computeICPCWindow(startTime time.Time, precision, penaltyMin int, items []C
 	for cpID, subs := range byProb {
 		best := subs[0]
 		for _, s := range subs[1:] {
-			if s.Points > best.Points || (s.Points == best.Points && s.Date.Before(best.Date)) {
+			if s.Points > best.Points || (s.Points == best.Points && submittedBefore(s, best)) {
 				best = s
+			}
+		}
+		if best.Points <= 0 {
+			// Match VNOJ icpc.py: for a 0-point cell, point to the latest counted
+			// failed submission rather than an earlier CE/IE.
+			found := false
+			for _, s := range subs {
+				if !countsTowardPenalty(s) {
+					continue
+				}
+				if !found || submittedBefore(best, s) {
+					best = s
+					found = true
+				}
 			}
 		}
 
@@ -96,11 +114,7 @@ func computeICPCWindow(startTime time.Time, precision, penaltyMin int, items []C
 				if !countsTowardPenalty(s) {
 					continue
 				}
-				if best.Points > 0 {
-					if !s.Date.After(best.Date) {
-						tries++
-					}
-				} else {
+				if best.Points <= 0 || !submittedBefore(best, s) {
 					tries++
 				}
 			}
@@ -116,11 +130,10 @@ func computeICPCWindow(startTime time.Time, precision, penaltyMin int, items []C
 			}
 		}
 
-		rounded := roundToPrecision(best.Points, precision)
-		score += rounded
+		score += best.Points
 		formatData[cpID] = ProblemResult{
-			Points:       rounded,
-			Time:         math.Round(dtSec),
+			Points:       best.Points,
+			Time:         dtSec,
 			Tries:        tries,
 			SubmissionID: best.SubmissionID,
 			IsPretest:    best.IsPretested,

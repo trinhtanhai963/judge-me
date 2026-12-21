@@ -5,21 +5,21 @@ INSERT INTO contests (
     is_organization_private, hide_problem_tags, scoreboard_visibility,
     run_pretests_only, use_clarifications, points_precision, rate_all,
     rate_disqualified, rating_floor, rating_ceiling, access_code, summary
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ($10::bigint * INTERVAL '1 microsecond'), $11, $12, $13, $14,
           $15, $16, $17, $18, $19, $20, $21, $22, $23)
-RETURNING *;
+RETURNING id, key, name, description, terms, start_time, end_time, registration_start, registration_end, (EXTRACT(EPOCH FROM time_limit) * 1000000)::bigint AS time_limit, frozen_last_minutes, is_visible, is_rated, is_organization_private, hide_problem_tags, scoreboard_visibility, run_pretests_only, use_clarifications, format_name, format_config, og_image, summary, access_code, banned_users_reason, points_precision, rate_all, organization_id, created_at, rate_disqualified, rating_floor, rating_ceiling;
 
 -- name: UpdateContest :one
 UPDATE contests SET
     name = $2, description = $3, start_time = $4, end_time = $5,
     is_visible = $6, is_rated = $7, format_name = $8, organization_id = $9,
-    time_limit = $10, frozen_last_minutes = $11, is_organization_private = $12,
+    time_limit = ($10::bigint * INTERVAL '1 microsecond'), frozen_last_minutes = $11, is_organization_private = $12,
     hide_problem_tags = $13, scoreboard_visibility = $14, run_pretests_only = $15,
     use_clarifications = $16, points_precision = $17, rate_all = $18,
     rate_disqualified = $19, rating_floor = $20, rating_ceiling = $21,
     access_code = $22, summary = $23
 WHERE key = $1
-RETURNING *;
+RETURNING id, key, name, description, terms, start_time, end_time, registration_start, registration_end, (EXTRACT(EPOCH FROM time_limit) * 1000000)::bigint AS time_limit, frozen_last_minutes, is_visible, is_rated, is_organization_private, hide_problem_tags, scoreboard_visibility, run_pretests_only, use_clarifications, format_name, format_config, og_image, summary, access_code, banned_users_reason, points_precision, rate_all, organization_id, created_at, rate_disqualified, rating_floor, rating_ceiling;
 
 -- name: DeleteContest :execrows
 DELETE FROM contests WHERE key = $1;
@@ -40,10 +40,10 @@ INSERT INTO contest_authors (contest_id, user_id) VALUES ($1, $2)
 ON CONFLICT DO NOTHING;
 
 -- name: GetContestByKey :one
-SELECT * FROM contests WHERE key = $1;
+SELECT id, key, name, description, terms, start_time, end_time, registration_start, registration_end, (EXTRACT(EPOCH FROM time_limit) * 1000000)::bigint AS time_limit, frozen_last_minutes, is_visible, is_rated, is_organization_private, hide_problem_tags, scoreboard_visibility, run_pretests_only, use_clarifications, format_name, format_config, og_image, summary, access_code, banned_users_reason, points_precision, rate_all, organization_id, created_at, rate_disqualified, rating_floor, rating_ceiling FROM contests WHERE key = $1;
 
 -- name: GetContestByID :one
-SELECT * FROM contests WHERE id = $1;
+SELECT id, key, name, description, terms, start_time, end_time, registration_start, registration_end, (EXTRACT(EPOCH FROM time_limit) * 1000000)::bigint AS time_limit, frozen_last_minutes, is_visible, is_rated, is_organization_private, hide_problem_tags, scoreboard_visibility, run_pretests_only, use_clarifications, format_name, format_config, og_image, summary, access_code, banned_users_reason, points_precision, rate_all, organization_id, created_at, rate_disqualified, rating_floor, rating_ceiling FROM contests WHERE id = $1;
 
 -- name: ListContests :many
 SELECT id, key, name, start_time, end_time, is_visible, is_rated,
@@ -143,14 +143,15 @@ WHERE contest_id = $1 AND is_disqualified = FALSE;
 -- FirstSolves reports, per contest problem, the earliest submission that
 -- reached full points — used to paint the "first solve" cell.
 -- name: GetContestFirstSolves :many
-SELECT cs.problem_id AS contest_problem_id,
-       MIN(s.date)::timestamptz AS first_solve_date
+SELECT DISTINCT ON (cs.problem_id) cs.problem_id AS contest_problem_id,
+       s.id AS submission_id, s.date::timestamptz AS first_solve_date
 FROM contest_submissions cs
 JOIN contest_problems cp ON cs.problem_id = cp.id
 JOIN contest_participations part ON cs.participation_id = part.id
 JOIN submissions s ON cs.submission_id = s.id
-WHERE part.contest_id = $1 AND part.virtual = 0 AND cs.points >= cp.points AND cp.points > 0
-GROUP BY cs.problem_id;
+WHERE part.contest_id = $1 AND COALESCE(part.virtual, 0) = 0 AND part.is_disqualified = FALSE
+  AND cs.points >= cp.points AND cp.points > 0 AND s.date IS NOT NULL
+ORDER BY cs.problem_id, s.date, s.id;
 
 -- NextVirtualNumber is the participation slot for a new virtual run; the table
 -- has UNIQUE(contest_id, user_id, virtual) so each run needs a fresh number.
@@ -165,7 +166,7 @@ SELECT * FROM contest_participations WHERE id = $1;
 -- The contest a user is currently sitting in, resolved from
 -- users.current_contest_id (which stores a *participation* id).
 -- name: GetCurrentContestForUser :one
-SELECT c.id, c.key, c.name, c.start_time, c.end_time, c.time_limit,
+SELECT c.id, c.key, c.name, c.start_time, c.end_time, (EXTRACT(EPOCH FROM c.time_limit) * 1000000)::bigint AS time_limit,
        cp.virtual, cp.real_start
 FROM contest_participations cp
 JOIN contests c ON cp.contest_id = c.id

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 
@@ -126,6 +127,17 @@ func (h *ContestHandler) GetRanking(c *fiber.Ctx) error {
 	}
 	forceUnfrozen := middleware.IsStaff(c) && c.QueryBool("unfrozen", false)
 
+	filter := services.RankingFilter{HideVirtual: c.QueryBool("hide_virtual", false)}
+	if raw := c.Query("organizations"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &filter.Organizations); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid organization filter")
+		}
+		for _, name := range filter.Organizations {
+			if name == "" {
+				return fiber.NewError(fiber.StatusBadRequest, "empty organization name")
+			}
+		}
+	}
 	result, err := h.service.GetRanking(
 		c.Context(),
 		c.Params("key"),
@@ -134,6 +146,7 @@ func (h *ContestHandler) GetRanking(c *fiber.Ctx) error {
 		forceUnfrozen,
 		int32(page),
 		int32(perPage),
+		filter,
 	)
 	if err != nil {
 		switch {

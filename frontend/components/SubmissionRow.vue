@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SubmissionListItem } from '~/types/api'
-import { formatMemory, formatExactDate, formatTime, resultClass, resultLabel } from '~/utils/submission'
+import { formatCompactMemory, formatCompactTime, formatExactDate, resultClass, resultLabel } from '~/utils/submission'
 
 /**
  * Port of vnoj/templates/submission/row.html.
@@ -76,8 +76,8 @@ const usage = computed(() => {
     return { time: '---', memory: '---' }
   }
   return {
-    time: sub.result === 'TLE' ? '---' : formatTime(sub.time),
-    memory: formatMemory(sub.memory),
+    time: sub.result === 'TLE' ? '---' : formatCompactTime(sub.time),
+    memory: formatCompactMemory(sub.memory),
   }
 })
 </script>
@@ -120,7 +120,7 @@ const usage = computed(() => {
             &middot;
             <a href="#" @click.prevent="rejudge">chấm lại</a>
             &middot;
-            <NuxtLink :to="`/submissions/${s.id}`">diff</NuxtLink>
+            <NuxtLink :to="`/submissions/diff?a=${s.id}`">diff</NuxtLink>
             &middot;
             <NuxtLink :to="`/admin/problems/${s.problem_code}`">quản trị</NuxtLink>
           </template>
@@ -134,3 +134,15 @@ const usage = computed(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.submission-row .sub-main {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.submission-row .sub-usage {
+  width: auto;
+  min-width: 82px;
+}
+</style>

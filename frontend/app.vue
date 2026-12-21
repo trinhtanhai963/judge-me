@@ -3,8 +3,13 @@
 // react to the cookie. Both variants are full stylesheets built from the same
 // SCSS, exactly as the Django site serves them.
 const { theme, stylesheet } = useTheme()
+const colorMode = useColorMode()
 const route = useRoute()
 const isAdmin = computed(() => route.meta.layout === 'admin')
+
+watchEffect(() => {
+  if (import.meta.client) colorMode.preference = theme.value
+})
 
 useHead(() => ({
   link: isAdmin.value ? [] : [{ rel: 'stylesheet', href: stylesheet.value }],

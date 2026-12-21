@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -45,7 +46,7 @@ func (h *SubmissionHandler) Submit(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid request body")
 	}
 
-	id, err := h.service.Submit(c.Context(), middleware.UserID(c),
+	result, err := h.service.Submit(c.Context(), middleware.UserID(c),
 		req.ProblemCode, req.Language, req.SourceCode, req.ContestKey, middleware.IsStaff(c))
 	if err != nil {
 		return submitError(err)
@@ -53,13 +54,17 @@ func (h *SubmissionHandler) Submit(c *fiber.Ctx) error {
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 		"message":       "submission received",
-		"submission_id": id,
+		"submission_id": result.ID,
+		"contest_key":   result.ContestKey,
+		"contest_id":    result.ContestID,
 	})
 }
 
 // submitError maps validation failures onto HTTP status codes.
 func submitError(err error) error {
 	switch {
+	case errors.Is(err, services.ErrSubmissionContestConflict):
+		return fiber.NewError(fiber.StatusConflict, err.Error())
 	case errors.Is(err, services.ErrProblemNotFound):
 		return fiber.NewError(fiber.StatusNotFound, err.Error())
 	case errors.Is(err, services.ErrProblemInaccessible), errors.Is(err, services.ErrUserBanned):
@@ -116,11 +121,28 @@ func (h *SubmissionHandler) List(c *fiber.Ctx) error {
 		params.UserID = ptrInt32(user.ID)
 	}
 	if code := c.Query("problem"); code != "" {
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
 		problem, err := h.repo.GetProblemByCode(c.Context(), code)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return c.JSON(emptyList(page, perPage))
 		}
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "failed to load problem")
+		}
 		params.ProblemID = ptrInt32(problem.ID)
+		if middleware.ParticipationLookupFailed(c) {
+			return fiber.NewError(fiber.StatusInternalServerError, "failed to resolve current contest")
+		}
+		if current := middleware.Participation(c); current != nil && current.Virtual >= 0 {
+			_, err := h.repo.GetContestProblemForSubmit(c.Context(), repositories.GetContestProblemForSubmitParams{
+				ContestID: current.ContestID, ProblemID: problem.ID,
+			})
+			if err == nil {
+				params.ContestID = &current.ContestID
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return fiber.NewError(fiber.StatusInternalServerError, "failed to resolve contest problem")
+			}
+		}
 	}
 	if key := c.Query("language"); key != "" {
 		language, err := h.repo.GetLanguageByKey(c.Context(), strings.ToUpper(key))
@@ -134,16 +156,17 @@ func (h *SubmissionHandler) List(c *fiber.Ctx) error {
 	if result := c.Query("result"); result != "" {
 		params.Result = ptrString(strings.ToUpper(strings.TrimSpace(result)))
 	}
-	if contestID := c.QueryInt("contest_id", 0); contestID > 0 {
-		params.ContestID = ptrInt32(int32(contestID))
-	} else if key := c.Query("contest"); key != "" {
-		// Clients link by contest key (that is what the URL shows), so accept it
-		// as well as the numeric id.
-		contest, err := h.repo.GetContestByKey(c.Context(), key)
-		if err != nil {
-			return c.JSON(emptyList(page, perPage))
+	// The active contest takes precedence over stale URL filters.
+	if params.ContestID == nil {
+		if contestID := c.QueryInt("contest_id", 0); contestID > 0 {
+			params.ContestID = ptrInt32(int32(contestID))
+		} else if key := c.Query("contest"); key != "" {
+			contest, err := h.repo.GetContestByKey(c.Context(), key)
+			if err != nil {
+				return c.JSON(emptyList(page, perPage))
+			}
+			params.ContestID = ptrInt32(contest.ID)
 		}
-		params.ContestID = ptrInt32(contest.ID)
 	}
 
 	subs, err := h.repo.ListSubmissionsFiltered(c.Context(), params)

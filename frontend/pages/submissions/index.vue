@@ -103,13 +103,14 @@ function newest() {
 }
 
 const tabs = computed(() => {
-  const t = [{ name: 'all_submissions_list', icon: 'fa-list', text: 'Tất cả', to: '/submissions' }]
+  const query = { contest: filters.value.contest, problem: filters.value.problem }
+  const t = [{ name: 'all_submissions_list', icon: 'fa-list', text: 'Tất cả', to: router.resolve({ path: '/submissions', query }).href }]
   if (isLoggedIn.value && user.value) {
     t.push({
       name: 'my_submissions_tab',
       icon: 'fa-user',
       text: 'Bài nộp của tôi',
-      to: `/submissions?user=${user.value.username}`,
+      to: router.resolve({ path: '/submissions', query: { ...query, user: user.value.username } }).href,
     })
   }
   return t
@@ -168,7 +169,7 @@ const showProblem = computed(() => !filters.value.problem)
           <div v-if="contestKey" class="alert alert-info" style="margin-bottom: 0.75em">
             Chỉ hiện bài nộp trong kỳ thi
             <NuxtLink :to="`/contests/${contestKey}`">{{ contestKey }}</NuxtLink>.
-            <NuxtLink :to="{ query: { ...route.query, contest: undefined, before: undefined } }">
+            <NuxtLink v-if="!filters.problem || user?.current_contest?.key !== contestKey" :to="{ query: { ...route.query, contest: undefined, before: undefined } }">
               Xem tất cả bài nộp
             </NuxtLink>
           </div>

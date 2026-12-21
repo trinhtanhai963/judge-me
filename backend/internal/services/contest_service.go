@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -143,6 +144,7 @@ type RankingEntry struct {
 	Rank           int                        `json:"rank"`
 	Score          float64                    `json:"score"`
 	TimeTaken      float64                    `json:"time_taken"`
+	Tiebreaker     float64                    `json:"-"`
 	IsVirtual      bool                       `json:"is_virtual"`
 	Virtual        int32                      `json:"virtual"`
 	IsDisqualified bool                       `json:"is_disqualified"`
@@ -170,14 +172,16 @@ type RankingContest struct {
 
 // RankingResult is the full scoreboard payload.
 type RankingResult struct {
-	Contest    RankingContest                       `json:"contest"`
-	Problems   []repositories.GetContestProblemsRow `json:"problems"`
-	Rankings   []RankingEntry                       `json:"rankings"`
-	Total      int64                                `json:"total"`
-	Page       int32                                `json:"page"`
-	PerPage    int32                                `json:"per_page"`
-	IsFrozen   bool                                 `json:"is_frozen"`
-	FrozenTime *time.Time                           `json:"frozen_time,omitempty"`
+	Contest                RankingContest                       `json:"contest"`
+	Problems               []repositories.GetContestProblemsRow `json:"problems"`
+	Rankings               []RankingEntry                       `json:"rankings"`
+	AvailableOrganizations []string                             `json:"available_organizations"`
+	TotalAC                map[string]int64                     `json:"total_ac"`
+	Total                  int64                                `json:"total"`
+	Page                   int32                                `json:"page"`
+	PerPage                int32                                `json:"per_page"`
+	IsFrozen               bool                                 `json:"is_frozen"`
+	FrozenTime             *time.Time                           `json:"frozen_time,omitempty"`
 }
 
 type RankingCachePayload struct {
@@ -204,7 +208,7 @@ type ContestService interface {
 	RecomputeParticipation(ctx context.Context, participationID int32) error
 	RecordContestSubmissionAndRecompute(ctx context.Context, contestSubID, participationID int32, scaledPoints float64) error
 	RecomputeContest(ctx context.Context, contestKey string) (int, error)
-	GetRanking(ctx context.Context, contestKey string, viewerID int32, isStaff, forceUnfrozen bool, page, perPage int32) (RankingResult, error)
+	GetRanking(ctx context.Context, contestKey string, viewerID int32, isStaff, forceUnfrozen bool, page, perPage int32, filter RankingFilter) (RankingResult, error)
 
 	ListAnnouncements(ctx context.Context, contestKey string, viewerID int32, isStaff bool) ([]ContestAnnouncementItem, error)
 	CreateAnnouncement(ctx context.Context, contestKey, title, description string) (ContestAnnouncementItem, int32, error)
@@ -741,24 +745,11 @@ func (s *contestService) recomputeParticipationInTx(ctx context.Context, tx *sql
 		return "", fmt.Errorf("load contest: %w", err)
 	}
 
-	cProblems, err := qtx.GetContestProblems(ctx, repositories.GetContestProblemsParams{
-		ContestID: contest.ID,
-	})
-	if err != nil {
-		return "", fmt.Errorf("load contest problems: %w", err)
-	}
-	maxPoints := make(map[int32]float64, len(cProblems))
+	maxPoints := make(map[int32]float64)
 	probMeta := make(map[int32]struct {
 		points  float64
 		partial bool
-	}, len(cProblems))
-	for _, cp := range cProblems {
-		maxPoints[cp.ID] = cp.Points
-		probMeta[cp.ID] = struct {
-			points  float64
-			partial bool
-		}{points: cp.Points, partial: cp.Partial == nil || *cp.Partial}
-	}
+	})
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT cs.problem_id AS contest_problem_id,
@@ -768,22 +759,29 @@ func (s *contestService) recomputeParticipationInTx(ctx context.Context, tx *sql
 		       s.date AS submission_date,
 		       s.status,
 		       COALESCE(s.result, '') AS result,
-		       COALESCE(s.is_pretested, FALSE) AS is_pretested
+		       COALESCE(s.is_pretested, FALSE) AS is_pretested,
+		       cs.id, s.case_points, s.case_total, cp.points, cp.partial, p.partial
 		FROM contest_submissions cs
 		JOIN submissions s ON cs.submission_id = s.id
 		JOIN contest_problems cp ON cs.problem_id = cp.id
-		WHERE cs.participation_id = $1
+		JOIN problems p ON cp.problem_id = p.id
+		WHERE cs.participation_id = $1 AND cp.contest_id = $2
 		ORDER BY s.date ASC, s.id ASC
-	`, participationID)
+	`, participationID, contest.ID)
 	if err != nil {
 		return "", fmt.Errorf("load contest submissions: %w", err)
 	}
 	defer rows.Close()
 
 	items := []contest_format.ContestSubmissionItem{}
-	subIDs := []int32{}
+	var changedIDs []int32
+	var changedPoints []float64
 	for rows.Next() {
 		var item contest_format.ContestSubmissionItem
+		var csID int32
+		var earned, total *float64
+		var points float64
+		var contestPartial, problemPartial *bool
 		var subDate *time.Time
 		if err := rows.Scan(
 			&item.ContestProblemID,
@@ -794,23 +792,44 @@ func (s *contestService) recomputeParticipationInTx(ctx context.Context, tx *sql
 			&item.Status,
 			&item.Result,
 			&item.IsPretested,
+			&csID, &earned, &total, &points, &contestPartial, &problemPartial,
 		); err != nil {
 			return "", err
 		}
 		if subDate != nil {
 			item.Date = *subDate
 		}
-		items = append(items, item)
-		if item.Status == "D" {
-			subIDs = append(subIDs, item.SubmissionID)
+		maxPoints[item.ContestProblemID] = points
+		probMeta[item.ContestProblemID] = struct {
+			points  float64
+			partial bool
+		}{points, contestPartial == nil || *contestPartial}
+		// Only replace a stored score when a completed judge result can reproduce it.
+		if item.Status == "D" && earned != nil && total != nil && *total > 0 {
+			scaled := ScaleSubmissionPoints(*earned, *total, points, derefB(contestPartial) && derefB(problemPartial))
+			if item.Points != scaled {
+				item.Points = scaled
+				changedIDs = append(changedIDs, csID)
+				changedPoints = append(changedPoints, scaled)
+			}
 		}
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
+	if len(changedIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE contest_submissions cs SET points = scores.points
+			FROM unnest($1::int[], $2::float8[]) AS scores(id, points)
+			WHERE cs.id = scores.id AND cs.participation_id = $3
+		`, pq.Array(changedIDs), pq.Array(changedPoints), participationID); err != nil {
+			return "", fmt.Errorf("rescale contest submissions: %w", err)
+		}
+	}
 
 	formatName := derefS(contest.FormatName)
-	if (formatName == "ioi" || formatName == "ioi16") && len(subIDs) > 0 {
+	if formatName == "ioi" || formatName == "ioi16" {
 		if err := s.attachIOIBatchPoints(ctx, tx, items, probMeta); err != nil {
 			return "", err
 		}
@@ -967,15 +986,37 @@ func (s *contestService) attachIOIBatchPoints(
 }
 
 func (s *contestService) RecomputeContest(ctx context.Context, contestKey string) (int, error) {
-	contest, err := s.repo.GetContestByKey(ctx, contestKey)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, ErrContestNotFound
-		}
 		return 0, err
 	}
+	defer tx.Rollback()
+	contestID, err := lockContest(ctx, tx, contestKey)
+	if err != nil {
+		return 0, err
+	}
+	count, err := s.recomputeContestInTx(ctx, tx, contestID)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.invalidateContestCaches(ctx, contestKey)
+	return count, nil
+}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM contest_participations WHERE contest_id = $1 ORDER BY id`, contest.ID)
+func lockContest(ctx context.Context, tx *sql.Tx, key string) (int32, error) {
+	var id int32
+	err := tx.QueryRowContext(ctx, `SELECT id FROM contests WHERE key = $1 FOR UPDATE`, key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrContestNotFound
+	}
+	return id, err
+}
+
+func (s *contestService) recomputeContestInTx(ctx context.Context, tx *sql.Tx, contestID int32) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM contest_participations WHERE contest_id = $1 ORDER BY id FOR UPDATE`, contestID)
 	if err != nil {
 		return 0, err
 	}
@@ -990,9 +1031,12 @@ func (s *contestService) RecomputeContest(ctx context.Context, contestKey string
 	}
 	rows.Close()
 
-	defer s.invalidateContestCaches(ctx, contest.Key)
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	q := s.repo.WithTx(tx)
 	for _, id := range ids {
-		if _, err := s.recomputeParticipationNoCache(ctx, id); err != nil {
+		if _, err := s.recomputeParticipationInTx(ctx, tx, q, id); err != nil {
 			return 0, err
 		}
 	}
@@ -1067,7 +1111,7 @@ func ComputeTieRanks(entries []RankingEntry, startOffset int) {
 		curr := entries[i]
 		if prev.IsVirtual == curr.IsVirtual &&
 			prev.Score == curr.Score &&
-			prev.TimeTaken == curr.TimeTaken {
+			prev.Virtual == curr.Virtual && prev.TimeTaken == curr.TimeTaken && prev.Tiebreaker == curr.Tiebreaker {
 			entries[i].Rank = prev.Rank
 		} else {
 			entries[i].Rank = startOffset + i + 1
@@ -1075,7 +1119,7 @@ func ComputeTieRanks(entries []RankingEntry, startOffset int) {
 	}
 }
 
-func (s *contestService) GetRanking(ctx context.Context, contestKey string, viewerID int32, isStaff, forceUnfrozen bool, page, perPage int32) (RankingResult, error) {
+func (s *contestService) GetRanking(ctx context.Context, contestKey string, viewerID int32, isStaff, forceUnfrozen bool, page, perPage int32, filter RankingFilter) (RankingResult, error) {
 	if perPage <= 0 || perPage > 100 {
 		perPage = 50
 	}
@@ -1111,10 +1155,30 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 
 	useCache := !(isStaff && forceUnfrozen)
 	cacheKey := cache.KeyScoreboard(contestKey, page, perPage)
+	if filter.HideVirtual || len(filter.Organizations) > 0 {
+		data, _ := json.Marshal(filter)
+		cacheKey += ":" + string(data)
+	}
 	if useCache {
 		if cached, ok := cache.GetJSON[RankingCachePayload](ctx, s.cache, cacheKey); ok {
-			if cached.Result.IsFrozen == isFrozen {
-				return cached.Result, nil
+			if cached.Result.IsFrozen == isFrozen && cached.Result.TotalAC != nil {
+				res := cached.Result
+				copied := make([]RankingEntry, len(res.Rankings))
+				for i, e := range res.Rankings {
+					sols := make(map[string]RankingSolution, len(e.Solutions))
+					for k, v := range e.Solutions {
+						sols[k] = v
+					}
+					e.Solutions = sols
+					copied[i] = e
+				}
+				codeMap := make(map[int32]string, len(res.Problems))
+				for _, p := range res.Problems {
+					codeMap[p.ID] = p.ProblemCode
+				}
+				s.overlayPendingSubmissions(ctx, contest.ID, codeMap, copied)
+				res.Rankings = copied
+				return res, nil
 			}
 		}
 	}
@@ -1137,27 +1201,23 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 	if err != nil {
 		return RankingResult{}, err
 	}
-	firstSolveAt := make(map[int32]time.Time, len(firstSolves))
+	firstSolveID := make(map[int32]int32, len(firstSolves))
 	for _, f := range firstSolves {
 		if isFrozen && frozenAt != nil && !f.FirstSolveDate.Before(*frozenAt) {
 			continue
 		}
-		firstSolveAt[f.ContestProblemID] = f.FirstSolveDate
+		firstSolveID[f.ContestProblemID] = f.SubmissionID
 	}
 
-	offset := (page - 1) * perPage
-	orderExpr := "COALESCE(cp.virtual, 0), COALESCE(cp.score, 0) DESC, COALESCE(cp.cumtime, 0) ASC, COALESCE(cp.tiebreaker, 0) ASC, cp.id ASC"
-	rankOrderExpr := "COALESCE(cp.virtual, 0), COALESCE(cp.score, 0) DESC, COALESCE(cp.cumtime, 0) ASC"
+	offset := int64(page-1) * int64(perPage)
+	rankOrderExpr := "COALESCE(cp.virtual, 0), COALESCE(cp.score, 0) DESC, COALESCE(cp.cumtime, 0) ASC, COALESCE(cp.tiebreaker, 0) ASC"
 	if isFrozen {
-		orderExpr = `COALESCE(cp.virtual, 0),
-			CASE WHEN COALESCE(cp.virtual, 0) = 0 THEN COALESCE(cp.frozen_score, cp.score, 0) ELSE COALESCE(cp.score, 0) END DESC,
-			CASE WHEN COALESCE(cp.virtual, 0) = 0 THEN COALESCE(cp.frozen_cumtime, cp.cumtime, 0) ELSE COALESCE(cp.cumtime, 0) END ASC,
-			CASE WHEN COALESCE(cp.virtual, 0) = 0 THEN COALESCE(cp.frozen_tiebreaker, cp.tiebreaker, 0) ELSE COALESCE(cp.tiebreaker, 0) END ASC,
-			cp.id ASC`
 		rankOrderExpr = `COALESCE(cp.virtual, 0),
 			CASE WHEN COALESCE(cp.virtual, 0) = 0 THEN COALESCE(cp.frozen_score, cp.score, 0) ELSE COALESCE(cp.score, 0) END DESC,
-			CASE WHEN COALESCE(cp.virtual, 0) = 0 THEN COALESCE(cp.frozen_cumtime, cp.cumtime, 0) ELSE COALESCE(cp.cumtime, 0) END ASC`
+			CASE WHEN COALESCE(cp.virtual, 0) = 0 THEN COALESCE(cp.frozen_cumtime, cp.cumtime, 0) ELSE COALESCE(cp.cumtime, 0) END ASC,
+			CASE WHEN COALESCE(cp.virtual, 0) = 0 THEN COALESCE(cp.frozen_tiebreaker, cp.tiebreaker, 0) ELSE COALESCE(cp.tiebreaker, 0) END ASC`
 	}
+	orderExpr := rankOrderExpr + ", cp.id ASC"
 
 	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
 		WITH ranked AS (
@@ -1167,24 +1227,22 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 			       COALESCE(cp.frozen_cumtime, cp.cumtime, 0) AS frozen_cumtime,
 			       COALESCE(cp.frozen_tiebreaker, cp.tiebreaker, 0) AS frozen_tiebreaker,
 			       cp.is_disqualified, cp.format_data, cp.frozen_format_data, cp.virtual, cp.real_start,
+			       `+rankingOrganization+` AS organization,
 			       RANK() OVER (ORDER BY %s) AS global_rank
 			FROM contest_participations cp
 			WHERE cp.contest_id = $1 AND cp.is_disqualified = FALSE
 		)
 		SELECT cp.id, cp.user_id, cp.global_rank,
 		       cp.score, cp.cumtime, cp.tiebreaker,
-		       cp.frozen_score, cp.frozen_cumtime,
+		       cp.frozen_score, cp.frozen_cumtime, cp.frozen_tiebreaker,
 		       cp.is_disqualified, cp.format_data, cp.frozen_format_data, cp.virtual, cp.real_start,
-		       u.username, u.display_name, u.rating,
-		       COALESCE((SELECT o.name FROM organizations o
-		        JOIN organization_members om ON om.organization_id = o.id
-		        WHERE om.user_id = cp.user_id
-		        ORDER BY o.id LIMIT 1), '')::text AS organization
+		       u.username, u.display_name, u.rating, cp.organization
 		FROM ranked cp
 		JOIN users u ON cp.user_id = u.id
+		WHERE `+rankingPredicate+`
 		ORDER BY %s
-		LIMIT $2 OFFSET $3
-	`, rankOrderExpr, orderExpr), contest.ID, perPage, offset)
+		LIMIT $4 OFFSET $5
+	`, rankOrderExpr, orderExpr), contest.ID, filter.HideVirtual, pq.Array(filter.Organizations), perPage, offset)
 	if err != nil {
 		return RankingResult{}, err
 	}
@@ -1194,7 +1252,7 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 	for rows.Next() {
 		var cpID, userID int32
 		var globalRank int
-		var score, cumtime, tiebreaker, frozenScore, frozenCumtime float64
+		var score, cumtime, tiebreaker, frozenScore, frozenCumtime, frozenTiebreaker float64
 		var isDisq *bool
 		var fdRaw, frozenFDRaw pqtype.NullRawMessage
 		var virtual *int32
@@ -1204,7 +1262,7 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 		var rating *int32
 
 		if err := rows.Scan(
-			&cpID, &userID, &globalRank, &score, &cumtime, &tiebreaker, &frozenScore, &frozenCumtime,
+			&cpID, &userID, &globalRank, &score, &cumtime, &tiebreaker, &frozenScore, &frozenCumtime, &frozenTiebreaker,
 			&isDisq, &fdRaw, &frozenFDRaw, &virtual, &realStart,
 			&username, &displayName, &rating, &org,
 		); err != nil {
@@ -1217,6 +1275,7 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 		if isFrozen && !isVirt {
 			rowScore = frozenScore
 			rowTime = frozenCumtime
+			tiebreaker = frozenTiebreaker
 		}
 
 		entry := RankingEntry{
@@ -1228,6 +1287,7 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 			Organization:   org,
 			Score:          rowScore,
 			TimeTaken:      rowTime,
+			Tiebreaker:     tiebreaker,
 			IsVirtual:      isVirt,
 			Virtual:        derefI32(virtual),
 			IsDisqualified: derefB(isDisq),
@@ -1238,13 +1298,6 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 		if fdRaw.Valid {
 			raw = fdRaw.RawMessage
 		}
-		partStart := participation.Window{
-			ContestStart:    contest.StartTime,
-			ContestEnd:      contest.EndTime,
-			TimeLimitMicros: contest.TimeLimit,
-			RealStart:       realStart,
-			Virtual:         derefI32(virtual),
-		}.Start()
 
 		for cpProbID, res := range contest_format.ParseFormatData(raw) {
 			code, ok := codeByCP[cpProbID]
@@ -1275,12 +1328,7 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 			switch {
 			case maxPoints > 0 && sol.Points >= maxPoints:
 				sol.IsFull = true
-				if at, ok := firstSolveAt[cpProbID]; ok && !entry.IsVirtual {
-					solvedAt := partStart.Add(time.Duration(sol.Time) * time.Second)
-					if !solvedAt.After(at) {
-						sol.IsFirstSolve = true
-					}
-				}
+				sol.IsFirstSolve = !isVirt && sol.SubmissionID > 0 && sol.SubmissionID == firstSolveID[cpProbID]
 			case sol.Points > 0:
 				sol.IsPartial = true
 			default:
@@ -1292,11 +1340,6 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 	}
 	if err := rows.Err(); err != nil {
 		return RankingResult{}, err
-	}
-
-	total, err := s.repo.CountContestRanking(ctx, contest.ID)
-	if err != nil {
-		total = int64(len(entries))
 	}
 
 	result := RankingResult{
@@ -1319,17 +1362,73 @@ func (s *contestService) GetRanking(ctx context.Context, contestKey string, view
 		},
 		Problems:   problems,
 		Rankings:   entries,
-		Total:      total,
 		Page:       page,
 		PerPage:    perPage,
 		IsFrozen:   isFrozen,
 		FrozenTime: frozenAt,
 	}
+	if err := s.setRankingTotals(ctx, &result, filter); err != nil {
+		return RankingResult{}, err
+	}
 	if useCache {
 		cache.SetJSON(ctx, s.cache, cacheKey, RankingCachePayload{Result: result}, cache.TTLScoreboard)
 	}
+	s.overlayPendingSubmissions(ctx, contest.ID, codeByCP, result.Rankings)
 
 	return result, nil
+}
+
+func (s *contestService) overlayPendingSubmissions(ctx context.Context, contestID int32, codeByCP map[int32]string, entries []RankingEntry) {
+	if len(entries) == 0 || len(codeByCP) == 0 {
+		return
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT cp.user_id, COALESCE(cp.virtual, 0), cs.problem_id, COUNT(*)::int
+		FROM contest_submissions cs
+		JOIN contest_participations cp ON cp.id = cs.participation_id
+		JOIN submissions s ON s.id = cs.submission_id
+		WHERE cp.contest_id = $1 AND s.status IN ('QU', 'P', 'G')
+		GROUP BY cp.user_id, COALESCE(cp.virtual, 0), cs.problem_id
+	`, contestID)
+	if err != nil {
+		slog.Warn("failed to query pending contest submissions", "contest_id", contestID, "err", err)
+		return
+	}
+	defer rows.Close()
+
+	type partKey struct {
+		userID  int32
+		virtual int32
+	}
+	idxByKey := make(map[partKey]int, len(entries))
+	for i, e := range entries {
+		idxByKey[partKey{userID: e.UserID, virtual: e.Virtual}] = i
+	}
+
+	for rows.Next() {
+		var userID, virtual, cpProbID int32
+		var count int
+		if err := rows.Scan(&userID, &virtual, &cpProbID, &count); err != nil {
+			continue
+		}
+		idx, ok := idxByKey[partKey{userID: userID, virtual: virtual}]
+		if !ok {
+			continue
+		}
+		code, ok := codeByCP[cpProbID]
+		if !ok {
+			continue
+		}
+		if entries[idx].Solutions == nil {
+			entries[idx].Solutions = map[string]RankingSolution{}
+		}
+		sol := entries[idx].Solutions[code]
+		if sol.IsFull {
+			continue
+		}
+		sol.Pending += count
+		entries[idx].Solutions[code] = sol
+	}
 }
 
 // validate checks the fields that the schema cannot enforce on its own.
@@ -1386,47 +1485,51 @@ func (in ContestInput) validate(isCreate bool) error {
 
 // setProblems reconciles a contest's problem set in-place using diff/upsert
 // so existing contest_problems.id rows (and their contest_submissions) survive edits.
-func setProblems(ctx context.Context, tx *sql.Tx, q *repositories.Queries, contestID int32, problems []ContestProblemInput) error {
-	existingRows, err := tx.QueryContext(ctx, `SELECT id, problem_id FROM contest_problems WHERE contest_id = $1`, contestID)
+func setProblems(ctx context.Context, tx *sql.Tx, q *repositories.Queries, contestID int32, problems []ContestProblemInput) (bool, error) {
+	existingRows, err := tx.QueryContext(ctx, `SELECT id, problem_id, points, partial FROM contest_problems WHERE contest_id = $1 FOR UPDATE`, contestID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	existingByProblemID := make(map[int32]int32)
+	existingByProblemID := make(map[int32]repositories.ContestProblem)
 	for existingRows.Next() {
-		var cpID, probID int32
-		if err := existingRows.Scan(&cpID, &probID); err != nil {
+		var cp repositories.ContestProblem
+		if err := existingRows.Scan(&cp.ID, &cp.ProblemID, &cp.Points, &cp.Partial); err != nil {
 			existingRows.Close()
-			return err
+			return false, err
 		}
-		existingByProblemID[probID] = cpID
+		existingByProblemID[cp.ProblemID] = cp
 	}
 	existingRows.Close()
 	if err := existingRows.Err(); err != nil {
-		return err
+		return false, err
 	}
 
-	kept := make(map[int32]bool, len(problems))
+	rescore := false
 	for i, p := range problems {
 		problemID, err := q.GetProblemIDByCode(ctx, p.ProblemCode)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return ValidationError{fmt.Sprintf("problem %q does not exist", p.ProblemCode)}
+				return false, ValidationError{fmt.Sprintf("problem %q does not exist", p.ProblemCode)}
 			}
-			return err
+			return false, err
 		}
 		order := int32(i)
 		if p.Order != nil {
 			order = *p.Order
 		}
 
-		if existingCPID, ok := existingByProblemID[problemID]; ok {
-			kept[existingCPID] = true
+		if cp, ok := existingByProblemID[problemID]; ok {
+			delete(existingByProblemID, problemID)
+			if p.Partial == nil {
+				p.Partial = cp.Partial
+			}
+			rescore = rescore || cp.Points != p.Points || derefB(cp.Partial) != derefB(p.Partial)
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE contest_problems
 				SET points = $2, partial = $3, "order" = $4, short_name = $5
 				WHERE id = $1
-			`, existingCPID, p.Points, p.Partial, order, p.ShortName); err != nil {
-				return err
+			`, cp.ID, p.Points, p.Partial, order, p.ShortName); err != nil {
+				return false, err
 			}
 		} else {
 			if _, err := q.AddContestProblem(ctx, repositories.AddContestProblemParams{
@@ -1437,19 +1540,25 @@ func setProblems(ctx context.Context, tx *sql.Tx, q *repositories.Queries, conte
 				Order:     &order,
 				ShortName: p.ShortName,
 			}); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 
-	for _, cpID := range existingByProblemID {
-		if !kept[cpID] {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM contest_problems WHERE id = $1`, cpID); err != nil {
-				return err
-			}
+	// Deleting a contest problem would cascade to its contest submissions.
+	for _, cp := range existingByProblemID {
+		result, err := tx.ExecContext(ctx, `DELETE FROM contest_problems WHERE id = $1
+			AND NOT EXISTS (SELECT 1 FROM contest_submissions WHERE problem_id = $1)`, cp.ID)
+		if err != nil {
+			return false, err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return false, err
+		} else if n == 0 {
+			return false, ValidationError{"cannot remove a contest problem with submissions"}
 		}
 	}
-	return nil
+	return rescore, nil
 }
 
 func marshalFormatConfig(cfg map[string]any) ([]byte, error) {
@@ -1516,7 +1625,7 @@ func (s *contestService) CreateContest(ctx context.Context, in ContestInput, aut
 	}
 	contest.FormatConfig = pqtype.NullRawMessage{RawMessage: cfgBytes, Valid: true}
 
-	if err := setProblems(ctx, tx, q, contest.ID, in.Problems); err != nil {
+	if _, err := setProblems(ctx, tx, q, contest.ID, in.Problems); err != nil {
 		return repositories.Contest{}, err
 	}
 	if authorID != 0 {
@@ -1534,15 +1643,15 @@ func (s *contestService) CreateContest(ctx context.Context, in ContestInput, aut
 	return contest, nil
 }
 
+func contestScoringChanged(a, b repositories.Contest) bool {
+	return !a.StartTime.Equal(b.StartTime) || !a.EndTime.Equal(b.EndTime) ||
+		!reflect.DeepEqual(a.TimeLimit, b.TimeLimit) || derefI32(a.FrozenLastMinutes) != derefI32(b.FrozenLastMinutes) ||
+		derefI32(a.PointsPrecision) != derefI32(b.PointsPrecision) || derefS(a.FormatName) != derefS(b.FormatName) ||
+		!reflect.DeepEqual(parseFormatConfig(a.FormatConfig), parseFormatConfig(b.FormatConfig))
+}
+
 func (s *contestService) UpdateContest(ctx context.Context, key string, in ContestInput) (repositories.Contest, error) {
 	if err := in.validate(false); err != nil {
-		return repositories.Contest{}, err
-	}
-
-	if _, err := s.repo.GetContestByKey(ctx, key); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return repositories.Contest{}, ErrContestNotFound
-		}
 		return repositories.Contest{}, err
 	}
 
@@ -1553,6 +1662,14 @@ func (s *contestService) UpdateContest(ctx context.Context, key string, in Conte
 	defer tx.Rollback()
 	q := s.repo.WithTx(tx)
 
+	contestID, err := lockContest(ctx, tx, key)
+	if err != nil {
+		return repositories.Contest{}, err
+	}
+	before, err := q.GetContestByID(ctx, contestID)
+	if err != nil {
+		return repositories.Contest{}, err
+	}
 	contest, err := q.UpdateContest(ctx, repositories.UpdateContestParams{
 		Key:                   key,
 		Name:                  in.Name,
@@ -1596,8 +1713,15 @@ func (s *contestService) UpdateContest(ctx context.Context, key string, in Conte
 		contest.FormatConfig = pqtype.NullRawMessage{RawMessage: cfgBytes, Valid: true}
 	}
 
+	var rescore bool
 	if in.Problems != nil {
-		if err := setProblems(ctx, tx, q, contest.ID, in.Problems); err != nil {
+		rescore, err = setProblems(ctx, tx, q, contest.ID, in.Problems)
+		if err != nil {
+			return repositories.Contest{}, err
+		}
+	}
+	if rescore || contestScoringChanged(before, contest) {
+		if _, err := s.recomputeContestInTx(ctx, tx, contest.ID); err != nil {
 			return repositories.Contest{}, err
 		}
 	}

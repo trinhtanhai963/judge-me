@@ -13,6 +13,7 @@ const route = useRoute()
 const router = useRouter()
 const api = useApi()
 const { isLoggedIn, user } = useAuth()
+const { theme } = useTheme()
 
 const PER_PAGE = 50
 
@@ -115,7 +116,7 @@ function pct(v: number | null) {
 </script>
 
 <template>
-  <div>
+  <div class="problems-page" :data-theme="theme">
     <PageTabs title="Danh sách bài" :tabs="tabs" active="list" />
 
     <div id="content-body">
@@ -241,6 +242,29 @@ function pct(v: number | null) {
 #category,
 #types {
   visibility: visible !important;
+}
+
+#content-left.problems {
+  min-width: 0;
+}
+
+#problem-table .problem-code {
+  white-space: nowrap;
+}
+
+#filter-form input[type="checkbox"] {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.problems-page[data-theme='dark'] :deep(#problem-table th),
+.problems-page[data-theme='dark'] :deep(.sidebox h3) {
+  background-color: #2b2b2b;
+  color: #e5e5e5;
+}
+
+.problems-page[data-theme='dark'] :deep(.sidebox h3 .fa) {
+  color: #e5e5e5;
 }
 
 .problems-empty {

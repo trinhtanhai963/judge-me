@@ -4,11 +4,10 @@ import { ApiRequestError } from '~/composables/useApi'
 
 const route = useRoute()
 const api = useApi()
-const { isLoggedIn, fetchMe } = useAuth()
 
 const key = computed(() => String(route.params.key))
 
-const { data: contestData, error, refresh: refreshContest } = await useAsyncData(
+const { data: contestData, error } = await useAsyncData(
   () => `contest-${key.value}`,
   () => api.get<{ contest: ContestItem }>(`/contests/${key.value}`),
 )
@@ -28,71 +27,14 @@ useHead(() => ({
   title: contest.value?.name ?? key.value,
 }))
 
-const { data: problemsData, refresh: refreshProblems } = await useAsyncData(
+const { data: problemsData } = await useAsyncData(
   () => `contest-problems-${key.value}`,
   () => api.get<{ problems: ContestProblem[] }>(`/contests/${key.value}/problems`).catch(() => ({ problems: [] })),
 )
 
 const problems = computed(() => problemsData.value?.problems ?? [])
 
-const { inThisContest } = useContestState(key)
-
-const joining = ref(false)
-const joinError = ref('')
-const accessCode = ref('')
-const showAccessCodePrompt = ref(false)
-const pendingAction = ref<'join' | 'virtual'>('join')
-
-async function performJoin(mode: 'join' | 'virtual') {
-  joining.value = true
-  joinError.value = ''
-  try {
-    await api.post(`/contests/${key.value}/${mode}`, {
-      access_code: accessCode.value.trim(),
-    })
-    showAccessCodePrompt.value = false
-    accessCode.value = ''
-    await fetchMe()
-    await Promise.all([refreshContest(), refreshProblems()])
-  } catch (err: any) {
-    joinError.value = err.message || 'Không thể tham gia kỳ thi'
-  } finally {
-    joining.value = false
-  }
-}
-
-async function joinContest() {
-  if (contest.value?.requires_access_code && !contest.value?.has_joined && !showAccessCodePrompt.value) {
-    pendingAction.value = 'join'
-    showAccessCodePrompt.value = true
-    return
-  }
-  await performJoin('join')
-}
-
-async function joinVirtual() {
-  if (!confirm('Bắt đầu một lượt thi ảo mới? Thời gian tính từ bây giờ.')) return
-  if (contest.value?.requires_access_code && !showAccessCodePrompt.value) {
-    pendingAction.value = 'virtual'
-    showAccessCodePrompt.value = true
-    return
-  }
-  await performJoin('virtual')
-}
-
-async function leaveContest() {
-  if (!confirm('Bạn chắc chắn muốn rời khỏi kỳ thi?')) return
-  joining.value = true
-  try {
-    await api.post(`/contests/${key.value}/leave`)
-    await fetchMe()
-    await Promise.all([refreshContest(), refreshProblems()])
-  } catch (err: any) {
-    joinError.value = err.message || 'Không thể rời kỳ thi'
-  } finally {
-    joining.value = false
-  }
-}
+const { current, inThisContest, isVirtual } = useContestState(key)
 
 function formatDate(iso: string | undefined | null) {
   if (!iso) return ''
@@ -102,36 +44,31 @@ function formatDate(iso: string | undefined | null) {
   })
 }
 
-const nowTime = ref(Date.now())
-onMounted(() => {
-  const timer = setInterval(() => { nowTime.value = Date.now() }, 1000)
-  onUnmounted(() => clearInterval(timer))
-})
+const nowTime = useState('contest-clock', () => Date.now())
 
 const startTime = computed(() => contest.value?.start_time ? new Date(contest.value.start_time).getTime() : 0)
 const endTime = computed(() => contest.value?.end_time ? new Date(contest.value.end_time).getTime() : 0)
 
-const isLive = computed(() => nowTime.value >= startTime.value && nowTime.value <= endTime.value)
-const isEnded = computed(() => nowTime.value > endTime.value)
+const isLive = computed(() => nowTime.value >= startTime.value && nowTime.value < endTime.value)
+const isEnded = computed(() => nowTime.value >= endTime.value)
 const isUpcoming = computed(() => nowTime.value < startTime.value)
 
+const isICPC = computed(() => contest.value?.format_name === 'icpc')
+
 const countdownText = computed(() => {
-  if (!contest.value) return ''
-  if (isUpcoming.value) {
-    const diff = Math.max(0, Math.floor((startTime.value - nowTime.value) / 1000))
-    const h = Math.floor(diff / 3600)
-    const m = Math.floor((diff % 3600) / 60)
-    const s = diff % 60
-    return `Bắt đầu sau ${h}h ${m}m ${s}s`
-  }
-  if (isLive.value) {
-    const diff = Math.max(0, Math.floor((endTime.value - nowTime.value) / 1000))
-    const h = Math.floor(diff / 3600)
-    const m = Math.floor((diff % 3600) / 60)
-    const s = diff % 60
-    return `Kỳ thi kết thúc sau ${h}h ${m}m ${s}s`
-  }
-  return 'Kỳ thi đã kết thúc'
+  if (!contest.value) return null
+  const run = current.value?.key === key.value ? current.value : null
+  if (!run && isEnded.value) return { prefix: 'Kỳ thi đã kết thúc', duration: '' }
+  const deadline = run ? Date.parse(run.end_time) : isUpcoming.value ? startTime.value : endTime.value
+  const diff = Math.max(0, Math.ceil((deadline - nowTime.value) / 1000))
+  if (run && !diff) return { prefix: 'Lượt thi đã kết thúc', duration: '' }
+  const h = Math.floor(diff / 3600)
+  const m = Math.floor((diff % 3600) / 60)
+  const s = diff % 60
+  const prefix = run
+    ? (isVirtual.value ? 'Lượt thi ảo còn' : 'Thời gian làm bài còn lại')
+    : (isUpcoming.value ? 'Bắt đầu sau' : 'Kỳ thi kết thúc sau')
+  return { prefix, duration: `${h}h ${m}m ${s}s` }
 })
 
 const formatLabel = computed(() => {
@@ -163,37 +100,14 @@ const scoreboardVisLabel = computed(() => {
       active-tab="detail"
       :in-contest="inThisContest"
       :ended="isEnded"
-      :joining="joining"
-      @join="joinContest"
-      @leave="leaveContest"
-      @virtual="joinVirtual"
     />
 
     <div id="content-body">
-      <div v-if="joinError" class="alert alert-warning" style="margin-bottom: 1em">
-        {{ joinError }}
-      </div>
-
-      <form
-        v-if="isLoggedIn && showAccessCodePrompt"
-        class="contest-access-box"
-        @submit.prevent="performJoin(pendingAction)"
-      >
-        <label for="contest-access-code"><b>Mã truy cập kỳ thi:</b></label>
-        <input
-          id="contest-access-code"
-          v-model="accessCode"
-          type="text"
-          placeholder="Nhập mã truy cập..."
-          required
-        />
-        <button type="submit" class="button" :disabled="joining">Xác nhận</button>
-        <button type="button" class="button" @click="showAccessCodePrompt = false">Hủy</button>
-      </form>
-
       <div id="banner">
         <a href="#" class="date" @click.prevent>
-          {{ countdownText }}
+          <template v-if="countdownText">
+            {{ countdownText.prefix }}&nbsp;<span v-if="countdownText.duration" style="white-space: nowrap">{{ countdownText.duration }}</span>
+          </template>
         </a>
         <div id="time">
           Thời gian làm bài: <b>{{ formatDate(contest.start_time) }}</b> đến <b>{{ formatDate(contest.end_time) }}</b>
@@ -252,12 +166,12 @@ const scoreboardVisLabel = computed(() => {
                 <th>#</th>
                 <th><i class="fa fa-check"></i></th>
                 <th>Bài tập</th>
-                <th>Điểm</th>
+                <th v-if="!isICPC">Điểm</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!problems.length">
-                <td colspan="4" class="text-center">
+                <td :colspan="isICPC ? 3 : 4" class="text-center">
                   {{ isLive && !inThisContest ? 'Hãy tham gia kỳ thi để xem danh sách bài tập.' : 'Chưa có bài tập nào hoặc kỳ thi chưa diễn ra.' }}
                 </td>
               </tr>
@@ -269,11 +183,11 @@ const scoreboardVisLabel = computed(() => {
                   <i v-else class="unsolved-problem-color fa"></i>
                 </td>
                 <td style="text-align: left; padding-left: 2em;">
-                  <NuxtLink :to="`/problems/${p.problem_code}`">
+                  <NuxtLink :to="inThisContest ? `/contests/${key}/problems/${p.problem_code}` : `/problems/${p.problem_code}`">
                     {{ p.problem_name }}
                   </NuxtLink>
                 </td>
-                <td>{{ p.points }}</td>
+                <td v-if="!isICPC">{{ p.points }}</td>
               </tr>
             </tbody>
           </table>
@@ -293,24 +207,6 @@ const scoreboardVisLabel = computed(() => {
 </template>
 
 <style>
-.contest-access-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  border: 1px solid rgba(128, 128, 128, 0.35);
-  border-radius: 4px;
-  background: rgba(128, 128, 128, 0.12);
-}
-
-.contest-access-box input {
-  padding: 4px 8px;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
 .contest-announcements {
   margin-top: 14px;
 }

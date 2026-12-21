@@ -55,6 +55,12 @@ const AUTH_PATHS = [
     mustNot: ['bài nộp sẽ được tính như bài nộp thường'],
   },
   {
+    path: 'problems/aplusb',
+    name: 'auth_problem_detail',
+    must: ['class="problem-tabs"', 'id="tab-submit"', 'id="problem_submit"', 'Báo lỗi đề bài', '/contests/vnoi-cup-2024/submit?problem=aplusb'],
+    mustNot: ['id="comments"', 'id="tab-comments"', '/problems/aplusb/editorial'],
+  },
+  {
     path: 'problems/aplusb/submit',
     name: 'auth_problem_submit',
     // aplusb IS in the contest, so submitting from the plain problem page must

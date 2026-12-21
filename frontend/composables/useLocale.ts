@@ -64,34 +64,17 @@ const messages: Record<SiteLocale, Record<string, string>> = {
 }
 
 export function useLocale() {
-  const locale = useState<SiteLocale>('vnoj_locale', () => 'vi')
-  const hydrated = useState<boolean>('vnoj_locale_hydrated', () => false)
+  const cookie = useCookie<SiteLocale>(STORAGE_KEY, {
+    default: () => 'vi',
+    maxAge: 60 * 60 * 24 * 365,
+    sameSite: 'lax',
+    path: '/',
+  })
 
-  if (import.meta.client && !hydrated.value && getCurrentInstance()) {
-    onMounted(() => {
-      if (hydrated.value) return
-      hydrated.value = true
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY)
-        if (saved === 'en' || saved === 'vi') {
-          locale.value = saved
-        }
-      } catch {
-        // Ignore storage restrictions.
-      }
-    })
-  }
+  const locale = computed<SiteLocale>(() => (cookie.value === 'en' ? 'en' : 'vi'))
 
   function setLocale(next: SiteLocale) {
-    locale.value = next
-    hydrated.value = true
-    if (import.meta.client) {
-      try {
-        localStorage.setItem(STORAGE_KEY, next)
-      } catch {
-        // Ignore storage restrictions.
-      }
-    }
+    cookie.value = next
   }
 
   function t(key: string): string {

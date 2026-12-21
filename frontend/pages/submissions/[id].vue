@@ -30,6 +30,8 @@ if (error.value) {
 }
 
 const sub = computed(() => data.value?.submission)
+const contest = computed(() => user.value?.current_contest?.contest_id === sub.value?.contest_object_id
+  ? user.value?.current_contest : null)
 const grading = computed(() => (sub.value ? isInProgress(sub.value.status) : false))
 
 const cleanError = computed(() => {
@@ -125,7 +127,11 @@ function fmtCaseTime(t: number | null) {
 
 <template>
   <div v-if="sub">
-    <h2>Bài nộp <NuxtLink :to="`/problems/${sub.problem_code}`">{{ sub.problem_name }}</NuxtLink> của {{ sub.user_username }}</h2>
+    <div v-if="contest" class="alert alert-info">
+      <NuxtLink :to="`/contests/${contest.key}`">{{ contest.name }}</NuxtLink> ·
+      <NuxtLink :to="{ path: '/submissions', query: { contest: contest.key, problem: sub.problem_code } }">Bài nộp trong kỳ thi</NuxtLink>
+    </div>
+    <h2>Bài nộp <NuxtLink :to="contest ? `/contests/${contest.key}/problems/${sub.problem_code}` : `/problems/${sub.problem_code}`">{{ sub.problem_name }}</NuxtLink> của {{ sub.user_username }}</h2>
 
     <span class="submission-info">
       <span class="submission-date">
@@ -138,19 +144,13 @@ function fmtCaseTime(t: number | null) {
 
     <div id="content-body">
       <br />
-      <div v-if="data?.can_see_source">
-        <NuxtLink :to="`/src/${id}`">Xem mã nguồn</NuxtLink>
+      <div class="sub-actions">
+        <NuxtLink v-if="data?.can_see_source" :to="`/src/${id}`">Xem mã nguồn</NuxtLink>
+        <a v-if="data?.can_see_source" :href="downloadUrl" download>Tải mã nguồn</a>
+        <NuxtLink v-if="isOwner" :to="contest ? `/contests/${contest.key}/submit?problem=${sub.problem_code}&resubmit=${id}` : `/problems/${sub.problem_code}/submit?resubmit=${id}`">Nộp lại</NuxtLink>
+        <NuxtLink v-if="data?.can_see_source" :to="`/submissions/diff?a=${id}`">So sánh với...</NuxtLink>
+        <a v-if="isStaff" href="#" @click.prevent="rejudge">Chấm lại</a>
       </div>
-      <div v-if="data?.can_see_source">
-        <a :href="downloadUrl" download>Tải mã nguồn</a>
-      </div>
-      <div v-if="isOwner">
-        <NuxtLink :to="`/problems/${sub.problem_code}/submit?resubmit=${id}`">Nộp lại</NuxtLink>
-      </div>
-      <div v-if="data?.can_see_source">
-        <NuxtLink :to="`/submissions/diff?a=${id}`">So sánh với...</NuxtLink>
-      </div>
-      <div v-if="isStaff"><a href="#" @click.prevent="rejudge">Chấm lại</a></div>
 
       <br />
       <hr class="half-hr" />
@@ -304,6 +304,13 @@ function fmtCaseTime(t: number | null) {
 </template>
 
 <style scoped>
+.sub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .submissions-status-table td {
   padding-top: 0 !important;
   padding-bottom: 0 !important;

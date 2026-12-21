@@ -35,7 +35,6 @@ const form = reactive({
   use_clarifications: false,
   scoreboard_visibility: 'V',
   format_name: 'default',
-  format_penalty: 5,
   format_lso: false,
   format_cumtime: false,
   points_precision: 3,
@@ -46,10 +45,27 @@ const form = reactive({
   access_code: '',
 })
 
+// Follow the format default only until a penalty is saved or entered, including zero.
+const penaltyOverride = ref<number>()
+const penalty = computed({
+  get: () => penaltyOverride.value ?? (form.format_name === 'icpc' ? 20 : 5),
+  set: (value: number) => { penaltyOverride.value = value },
+})
+
 const problems = ref<ProblemRow[]>([])
+const availableProblems = ref<Array<{ code: string; name: string }>>([])
 const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
+
+onMounted(async () => {
+  try {
+    const res = await api.get<{ problems: Array<{ code: string; name: string }> }>('/problems', { per_page: 200 })
+    availableProblems.value = res.problems ?? []
+  } catch {
+    availableProblems.value = []
+  }
+})
 
 /** `datetime-local` needs `YYYY-MM-DDTHH:mm` in local time. */
 function toLocalInput(iso: string | null | undefined): string {
@@ -93,7 +109,7 @@ if (isEdit.value) {
     form.scoreboard_visibility = String(c.scoreboard_visibility ?? 'V')
     form.format_name = String(c.format_name ?? 'default')
     const cfg = (c.format_config && typeof c.format_config === 'object') ? c.format_config as Record<string, any> : {}
-    form.format_penalty = Number(cfg.penalty ?? (form.format_name === 'icpc' ? 20 : 5))
+    if (cfg.penalty != null) penaltyOverride.value = Number(cfg.penalty)
     form.format_lso = Boolean(cfg.LSO)
     form.format_cumtime = Boolean(cfg.cumtime)
     form.points_precision = Number(c.points_precision ?? 3)
@@ -172,8 +188,8 @@ async function save() {
     scoreboard_visibility: form.scoreboard_visibility,
     format_name: form.format_name,
     format_config: (() => {
-      if (form.format_name === 'vnoj') return { penalty: Math.max(0, Number(form.format_penalty) || 0), LSO: form.format_lso }
-      if (form.format_name === 'icpc' || form.format_name === 'atcoder') return { penalty: Math.max(0, Number(form.format_penalty) || 0) }
+      if (form.format_name === 'vnoj') return { penalty: Math.max(0, Number(penalty.value) || 0), LSO: form.format_lso }
+      if (form.format_name === 'icpc' || form.format_name === 'atcoder') return { penalty: Math.max(0, Number(penalty.value) || 0) }
       if (form.format_name === 'ioi16' || form.format_name === 'ioi') return { cumtime: form.format_cumtime }
       return {}
     })(),
@@ -241,7 +257,7 @@ async function save() {
           <UFormField label="Kết thúc" required>
             <UInput v-model="form.end_time" type="datetime-local" class="w-full" />
           </UFormField>
-          <UFormField label="Giới hạn thời gian mỗi thí sinh (phút)" hint="Để trống = cả kỳ thi">
+          <UFormField label="Giới hạn thời gian (phút)" hint="Để trống = cả kỳ thi">
             <UInput v-model="form.time_limit_minutes" type="number" min="1" class="w-full" />
           </UFormField>
           <UFormField label="Đóng băng bảng điểm (phút cuối)">
@@ -270,7 +286,7 @@ async function save() {
             </select>
           </UFormField>
           <UFormField v-if="['vnoj', 'icpc', 'atcoder'].includes(form.format_name)" label="Phạt mỗi lần nộp sai (phút)">
-            <UInput v-model.number="form.format_penalty" type="number" min="0" class="w-full" />
+            <UInput v-model.number="penalty" type="number" min="0" class="w-full" />
           </UFormField>
           <UFormField label="Bảng điểm">
             <select v-model="form.scoreboard_visibility" class="cf-select">
@@ -341,7 +357,7 @@ async function save() {
           <tbody>
             <tr v-for="(p, i) in problems" :key="i">
               <td>{{ i + 1 }}</td>
-              <td><UInput v-model="p.problem_code" size="xs" placeholder="VD: AB1" /></td>
+              <td><UInput v-model="p.problem_code" list="cf-problem-codes" size="xs" placeholder="VD: AB1" /></td>
               <td><UInput v-model.number="p.points" type="number" min="0" size="xs" class="cf-narrow" /></td>
               <td><UInput v-model="p.short_name" size="xs" class="cf-narrow" /></td>
               <td><input v-model="p.partial" type="checkbox" /></td>
@@ -351,6 +367,12 @@ async function save() {
             </tr>
           </tbody>
         </table>
+
+        <datalist id="cf-problem-codes">
+          <option v-for="item in availableProblems" :key="item.code" :value="item.code">
+            {{ item.code }} — {{ item.name }}
+          </option>
+        </datalist>
 
         <p class="cf-note">
           Danh sách này <strong>thay thế toàn bộ</strong> bài tập của kỳ thi khi lưu.
@@ -372,7 +394,8 @@ async function save() {
 .cf-card h3 { margin: 0 0 14px; color: var(--ui-text-highlighted); font-size: 15px; font-weight: 600; }
 .cf-card__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .cf-card__head h3 { margin: 0; }
-.cf-grid { display: grid; align-items: end; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.cf-grid { display: grid; align-items: end; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 720px) { .cf-grid { grid-template-columns: 1fr; } }
 .cf-block { margin-top: 12px; }
 .cf-checks { display: flex; flex-wrap: wrap; gap: 16px; margin: 6px 0 12px; color: var(--ui-text); font-size: 13.5px; }
 .cf-checks label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }

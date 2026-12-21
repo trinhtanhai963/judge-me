@@ -19,7 +19,7 @@ export function useJudgeStream(
   onEvent: (event: JudgeEvent) => void,
   opts: { debounceMs?: number; batchTerminal?: boolean } = {},
 ) {
-  const connected = ref(false)
+  const connected = ref(true)
   const debounceMs = opts.debounceMs ?? 300
   const batchTerminal = opts.batchTerminal ?? false
 

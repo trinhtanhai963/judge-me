@@ -5,7 +5,15 @@
 // (vnoj/judge/jinja2/filesize.py kbsimpleformat) over the same inputs, so a
 // regression here means the port drifted from the original rendering.
 import assert from 'node:assert/strict'
-import { formatMemory, formatTime, resultClass, resultCode, resultLabel } from '../utils/submission.ts'
+import {
+  formatCompactMemory,
+  formatCompactTime,
+  formatMemory,
+  formatTime,
+  resultClass,
+  resultCode,
+  resultLabel,
+} from '../utils/submission.ts'
 
 // formatMemory displays memory in MiB with 2 decimal places ("X.XX MB").
 assert.equal(formatMemory(0), '0.00 MB')
@@ -23,6 +31,16 @@ assert.equal(formatTime(0), '0.00s')
 assert.equal(formatTime(1.005), '1.00s')
 assert.equal(formatTime(2.5), '2.50s')
 assert.equal(formatTime(null), '—')
+
+assert.equal(formatCompactMemory(0), '0 MB')
+assert.equal(formatCompactMemory(1536), '1.5 MB')
+assert.equal(formatCompactMemory(65536), '64 MB')
+assert.equal(formatCompactMemory(1048576), '1024 MB')
+assert.equal(formatCompactMemory(null), '—')
+assert.equal(formatCompactTime(0), '0s')
+assert.equal(formatCompactTime(0.12), '0.12s')
+assert.equal(formatCompactTime(1.5), '1.5s')
+assert.equal(formatCompactTime(null), '—')
 
 // Verdict codes double as CSS classes (status.scss).
 assert.equal(resultClass('AC', 'D'), 'AC')

@@ -5,6 +5,7 @@ useHead({ title: 'Phiếu hỗ trợ' })
 definePageMeta({ middleware: 'auth' })
 
 const api = useApi()
+const route = useRoute()
 const router = useRouter()
 
 const statusFilter = ref<'all' | 'open' | 'closed'>('all')
@@ -14,9 +15,10 @@ const { data, pending, refresh } = await useAsyncData(
   { watch: [statusFilter] },
 )
 
-const title = ref('')
+const problemQuery = typeof route.query.problem === 'string' ? route.query.problem.trim() : ''
+const title = ref(problemQuery ? `Báo lỗi đề bài ${problemQuery}` : '')
 const body = ref('')
-const linkedItem = ref('')
+const linkedItem = ref(problemQuery ? `/problems/${problemQuery}` : '')
 const creating = ref(false)
 const errorMsg = ref('')
 

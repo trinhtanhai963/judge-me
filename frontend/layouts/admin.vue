@@ -653,11 +653,14 @@ body {
 }
 
 .adm-table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
 }
 
 .adm-table {
   width: 100%;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 12.5px;
 }

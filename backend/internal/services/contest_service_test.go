@@ -68,13 +68,14 @@ func TestComputeTieRanks(t *testing.T) {
 	entries := []RankingEntry{
 		{Username: "u1", Score: 200, TimeTaken: 100, IsVirtual: false},
 		{Username: "u2", Score: 200, TimeTaken: 100, IsVirtual: false},
+		{Username: "later", Score: 200, TimeTaken: 100, Tiebreaker: 30},
 		{Username: "u3", Score: 200, TimeTaken: 150, IsVirtual: false},
 		{Username: "u4", Score: 200, TimeTaken: 100, IsVirtual: true},
 	}
 
 	ComputeTieRanks(entries, 0)
 
-	want := []int{1, 1, 3, 4}
+	want := []int{1, 1, 3, 4, 5}
 	for i, w := range want {
 		if entries[i].Rank != w {
 			t.Errorf("entries[%d].Rank = %d, want %d", i, entries[i].Rank, w)
