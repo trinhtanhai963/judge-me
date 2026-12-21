@@ -36,7 +36,7 @@ Online Judge platform built with **Go**, **Nuxt 4**, **PostgreSQL**, **Redis**, 
 
 1. Wait for the **Publish Docker Images (GHCR)** GitHub Actions workflow to push `judge-me-api`, `judge-me-frontend`, and `judge-me-judge`.
 2. Either set the 3 packages to **Public** under GitHub → **Packages**, or run `docker login ghcr.io` once on the server with a PAT (`read:packages`).
-3. Paste `compose.dockge.yaml` and your `.env` (based on `.env.prod.example`) into Dockge, then click **Deploy**.
+3. Paste `compose.dockge.yaml` and your `.env` (based on `.env.dockge.example`) into Dockge, then click **Deploy**.
 
 ## Development & Tests
 

@@ -29,7 +29,7 @@ services:
     image: rabbitmq:3-management
     restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-judgeme}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:?RABBITMQ_PASS must be set}
     volumes:
       - rabbitdata:/var/lib/rabbitmq
@@ -69,23 +69,14 @@ services:
       DB_SSLMODE: disable
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      RABBITMQ_URI: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASS:?RABBITMQ_PASS must be set}@rabbitmq:5672/
+      RABBITMQ_URI: amqp://${RABBITMQ_USER:-judgeme}:${RABBITMQ_PASS:?RABBITMQ_PASS must be set}@rabbitmq:5672/
       STORAGE_BASE_PATH: /problems
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
-      HTTP_CORS_ORIGINS: ${HTTP_CORS_ORIGINS:-http://localhost}
-      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
       SITE_NAME: ${SITE_NAME:-judge-me}
       SITE_URL: ${SITE_URL:-http://localhost}
-      OAUTH_GOOGLE_CLIENT_ID: ${OAUTH_GOOGLE_CLIENT_ID:-}
-      OAUTH_GOOGLE_CLIENT_SECRET: ${OAUTH_GOOGLE_CLIENT_SECRET:-}
-      OAUTH_GITHUB_CLIENT_ID: ${OAUTH_GITHUB_CLIENT_ID:-}
-      OAUTH_GITHUB_CLIENT_SECRET: ${OAUTH_GITHUB_CLIENT_SECRET:-}
-      OAUTH_ALLOWED_REDIRECT_BASE: ${OAUTH_ALLOWED_REDIRECT_BASE:-}
-      MOSS_ENABLED: ${MOSS_ENABLED:-false}
-      MOSS_USER_ID: ${MOSS_USER_ID:-}
-      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
-      WEBAUTHN_RP_DISPLAY_NAME: ${WEBAUTHN_RP_DISPLAY_NAME:-judge-me}
-      WEBAUTHN_RP_ORIGINS: ${WEBAUTHN_RP_ORIGINS:-}
+      HTTP_CORS_ORIGINS: ${SITE_URL:-http://localhost}
+      OAUTH_ALLOWED_REDIRECT_BASE: ${SITE_URL:-http://localhost}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
     volumes:
       - problems:/problems
     depends_on:
@@ -136,18 +127,10 @@ services:
       JUDGE_ID: ${JUDGE_ID:-hgoj}
       JUDGE_KEY: ${JUDGE_KEY:-}
       JUDGE_WORKERS: ${JUDGE_WORKERS:-1}
-      JUDGE_BOX_ID_BASE: ${JUDGE_BOX_ID_BASE:-0}
-      JUDGE_MAX_BOXES: ${JUDGE_MAX_BOXES:-1000}
       JUDGE_MAX_CONCURRENT_COMPILES: ${JUDGE_MAX_CONCURRENT_COMPILES:-0}
       JUDGE_MAX_CONCURRENT_RUNS: ${JUDGE_MAX_CONCURRENT_RUNS:-0}
       JUDGE_WORKER_IDS: ${JUDGE_WORKER_IDS:-}
       JUDGE_WORKER_KEYS: ${JUDGE_WORKER_KEYS:-}
-      JUDGE_CPU_PINNING: ${JUDGE_CPU_PINNING:-false}
-      JUDGE_WORKER_CPUS: ${JUDGE_WORKER_CPUS:-}
-      JUDGE_COMPILE_CPUS: ${JUDGE_COMPILE_CPUS:-}
-      JUDGE_SHUTDOWN_TIMEOUT: ${JUDGE_SHUTDOWN_TIMEOUT:-30}
-      RUST_JUDGE_CHECKER_CACHE_DIR: ${RUST_JUDGE_CHECKER_CACHE_DIR:-/var/cache/rust-judge-checkers}
-      RUST_JUDGE_CHECKER_CACHE_MAX_BYTES: ${RUST_JUDGE_CHECKER_CACHE_MAX_BYTES:-268435456}
     volumes:
       - problems:/problems:ro
     command: ["--host", "api", "--port", "1506"]
@@ -159,64 +142,25 @@ configs:
   nginx_conf:
     content: |
       server {
-          listen 80;
-          server_name _;
-
-          client_max_body_size 132m;
-
-          location /api/ {
-              proxy_pass http://api:8080;
-              proxy_http_version 1.1;
-              proxy_set_header Host $$http_host;
-              proxy_set_header X-Real-IP $$remote_addr;
-              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-              proxy_set_header X-Forwarded-Proto $$scheme;
-              proxy_read_timeout 120s;
-          }
-
-          location /ws/ {
-              proxy_pass http://api:8080;
-              proxy_http_version 1.1;
-              proxy_set_header Upgrade $$http_upgrade;
-              proxy_set_header Connection "upgrade";
-              proxy_set_header Host $$http_host;
-              proxy_set_header X-Real-IP $$remote_addr;
-              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-              proxy_set_header X-Forwarded-Proto $$scheme;
-              proxy_read_timeout 3600s;
-          }
-
-          location = /health {
-              proxy_pass http://api:8080;
-              proxy_set_header Host $$http_host;
-          }
-
-          location = /sitemap.xml {
-              proxy_pass http://api:8080;
-              proxy_set_header Host $$http_host;
-          }
-
-          location = /rss.xml {
-              proxy_pass http://api:8080;
-              proxy_set_header Host $$http_host;
-          }
-
-          location /s/ {
-              proxy_pass http://api:8080;
-              proxy_set_header Host $$http_host;
-              proxy_set_header X-Real-IP $$remote_addr;
-              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-              proxy_set_header X-Forwarded-Proto $$scheme;
-          }
-
-          location / {
-              proxy_pass http://frontend:3000;
-              proxy_http_version 1.1;
-              proxy_set_header Host $$http_host;
-              proxy_set_header X-Real-IP $$remote_addr;
-              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-              proxy_set_header X-Forwarded-Proto $$scheme;
-          }
+        listen 80;
+        client_max_body_size 132m;
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$remote_addr;
+        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$scheme;
+        location ^~ /ws/ {
+          proxy_pass http://api:8080;
+          proxy_set_header Upgrade $$http_upgrade;
+          proxy_set_header Connection "upgrade";
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Real-IP $$remote_addr;
+          proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $$scheme;
+          proxy_read_timeout 3600s;
+        }
+        location ~ ^/(api/|s/|health$|sitemap\.xml$|rss\.xml$) { proxy_pass http://api:8080; proxy_read_timeout 120s; }
+        location / { proxy_pass http://frontend:3000; }
       }
 
 volumes:
