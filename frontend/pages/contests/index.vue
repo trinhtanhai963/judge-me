@@ -320,4 +320,22 @@ const allContests = computed(() => data.value?.contests ?? [])
   max-width: 100%;
   box-sizing: border-box;
 }
+@media (max-width: 600px) {
+  .tabs {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .tabs ul {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    padding-left: 0;
+  }
+
+  .tabs ul li {
+    white-space: nowrap;
+  }
+}
 </style>

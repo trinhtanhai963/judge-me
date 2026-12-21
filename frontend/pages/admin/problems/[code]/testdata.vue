@@ -2,10 +2,24 @@
 import type { ProblemData, ProblemDetailResponse, ProblemTestCase, ProblemTestDataResponse } from '~/types/api'
 import { autoPairTestCases, guessCompanionFile, readZipFileNames } from '~/utils/testdataAutoFill'
 
+definePageMeta({
+  layout: 'default',
+})
+
 const route = useRoute()
 const api = useApi()
-const toast = useToast()
+const { theme } = useTheme()
 const code = String(route.params.code)
+
+const notice = ref<{ tone: 'success' | 'warning' | 'error'; title: string; description?: string } | null>(null)
+function notify(payload: { title: string; description?: string; color?: 'success' | 'warning' | 'error' }) {
+  notice.value = {
+    tone: payload.color || 'warning',
+    title: payload.title,
+    description: payload.description,
+  }
+}
+const toast = { add: notify }
 
 useHead({ title: `Test data · ${code}` })
 
@@ -447,22 +461,40 @@ async function rejudgeAll() {
 </script>
 
 <template>
-  <div class="vnoj-td">
-    <AdminPageHeader
-      :title="`Test data · ${code}`"
-      :description="data?.problem.name || 'Quản lý file zip, cấu hình chấm và danh sách testcase.'"
-    >
-      <template #actions>
-        <UButton :to="`/admin/problems/${code}`" icon="i-lucide-pencil" color="neutral" variant="outline" size="sm" label="Sửa bài" />
-        <UButton icon="i-lucide-rotate-cw" color="warning" variant="soft" size="sm" label="Chấm lại tất cả" :loading="isRejudging" @click="rejudgeAll" />
-      </template>
-    </AdminPageHeader>
+  <div class="vnoj-td" :data-theme="theme">
+    <div class="td-title-row">
+      <h2>
+        Sửa dữ liệu cho
+        <NuxtLink :to="`/problems/${code}`" class="td-problem-link">
+          {{ data?.problem.name || code }}
+        </NuxtLink>
+      </h2>
+      <div class="td-header-actions">
+        <NuxtLink :to="`/admin/problems/${code}`" class="td-btn td-btn--ghost">
+          <i class="fa fa-pencil"></i> Sửa bài
+        </NuxtLink>
+        <button type="button" class="td-btn td-btn--warn" :disabled="isRejudging" @click="rejudgeAll">
+          <i class="fa" :class="isRejudging ? 'fa-spinner fa-spin' : 'fa-refresh'"></i> Chấm lại tất cả
+        </button>
+      </div>
+    </div>
+    <hr class="td-ruler">
 
-    <div v-if="pending && !data" class="td-loading">
-      <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" /> Đang tải test data...
+    <div v-if="notice" class="td-alert" :data-tone="notice.tone" role="status">
+      <div>
+        <strong>{{ notice.title }}</strong>
+        <span v-if="notice.description"> — {{ notice.description }}</span>
+      </div>
+      <button type="button" class="td-alert__close" aria-label="Đóng thông báo" @click="notice = null">×</button>
     </div>
 
-    <UAlert v-else-if="error" color="error" variant="soft" title="Không thể tải test data" :description="error.message" />
+    <div v-if="pending && !data" class="td-loading">
+      <i class="fa fa-spinner fa-spin"></i> Đang tải test data...
+    </div>
+
+    <div v-else-if="error" class="td-alert" data-tone="error" role="alert">
+      <div><strong>Không thể tải test data:</strong> {{ error.message }}</div>
+    </div>
 
     <form v-else @submit.prevent="saveAll">
       <!-- Top 2-column settings table (VNOJ style) -->
@@ -484,21 +516,22 @@ async function rejudgeAll() {
                   <span>{{ serverFiles.length }} file trong thư mục <code>{{ code }}</code></span>
                   <label class="td-upload-inline">
                     <input ref="extraFileInput" type="file" hidden @change="onExtraFileUpload">
-                    <UButton
+                    <button
                       type="button"
-                      size="xs"
-                      variant="outline"
-                      icon="i-lucide-upload"
-                      label="Thêm file lẻ"
-                      :loading="isUploadingExtra"
+                      class="td-btn td-btn--ghost td-btn--xs"
+                      :disabled="isUploadingExtra"
                       @click="extraFileInput?.click()"
-                    />
+                    >
+                      <i class="fa" :class="isUploadingExtra ? 'fa-spinner fa-spin' : 'fa-upload'"></i> Thêm file lẻ
+                    </button>
                   </label>
                 </div>
                 <div v-if="data?.testdata.files?.length" class="td-file-list">
                   <div v-for="file in data.testdata.files" :key="file" class="td-file-item">
                     <code>{{ relativeFilePath(file) }}</code>
-                    <UButton type="button" icon="i-lucide-trash-2" color="error" variant="ghost" size="xs" aria-label="Xóa file" @click="deleteFile(file)" />
+                    <button type="button" class="td-icon-del" aria-label="Xóa file" title="Xóa file" @click="deleteFile(file)">
+                      <i class="fa fa-trash-o"></i>
+                    </button>
                   </div>
                 </div>
                 <div v-else class="td-muted td-file-empty">Chưa có file dữ liệu nào trên máy chủ.</div>
@@ -601,7 +634,7 @@ async function rejudgeAll() {
 
       <!-- Full-width Save button -->
       <button type="submit" class="td-save-full" :disabled="isSaving">
-        <UIcon v-if="isSaving" name="i-lucide-loader-circle" class="size-4 animate-spin" />
+        <i v-if="isSaving" class="fa fa-spinner fa-spin"></i>
         {{ isSaving ? 'Đang lưu...' : 'Lưu lại' }}
       </button>
 
@@ -617,16 +650,14 @@ async function rejudgeAll() {
       <!-- Summary bar -->
       <div class="td-table-bar">
         <span><strong>{{ activeRowCount }}</strong> testcase · Tổng <strong>{{ totalPoints }}</strong> điểm</span>
-        <UButton
+        <button
           v-if="availableFiles.length"
           type="button"
-          size="xs"
-          variant="outline"
-          color="neutral"
-          icon="i-lucide-wand-sparkles"
-          label="Tự động điền từ file có sẵn"
+          class="td-btn td-btn--ghost td-btn--xs"
           @click="autoFillFromExistingFiles"
-        />
+        >
+          <i class="fa fa-magic"></i> Tự động điền từ file có sẵn
+        </button>
       </div>
 
       <!-- Inline-editable testcase table (exact VNOJ columns) -->
@@ -724,7 +755,10 @@ async function rejudgeAll() {
       </div>
 
       <div class="td-bottom-actions">
-        <UButton type="submit" color="primary" size="sm" icon="i-lucide-save" label="Lưu lại" :loading="isSaving" />
+        <button type="submit" class="td-btn td-btn--primary" :disabled="isSaving">
+          <i class="fa" :class="isSaving ? 'fa-spinner fa-spin' : 'fa-save'"></i>
+          {{ isSaving ? 'Đang lưu...' : 'Lưu lại' }}
+        </button>
       </div>
     </form>
   </div>
@@ -732,7 +766,205 @@ async function rejudgeAll() {
 
 <style scoped>
 .vnoj-td {
-  max-width: 1180px;
+  --td-bg: #ffffff;
+  --td-bg-muted: #f6f6f6;
+  --td-border: #cccccc;
+  --td-text: #222222;
+  --td-text-muted: #666666;
+  --td-link: #1f6feb;
+  --td-blue: #337ab7;
+  --td-blue-hover: #286090;
+  --td-head-bg: #231f20;
+  --td-head-text: #f3f4f6;
+  width: 100%;
+  max-width: 100%;
+  color: var(--td-text);
+  font-size: 13.5px;
+}
+
+.vnoj-td[data-theme='dark'] {
+  --td-bg: #1f1f1f;
+  --td-bg-muted: #282828;
+  --td-border: #3d3d3d;
+  --td-text: #e5e5e5;
+  --td-text-muted: #a3a3a3;
+  --td-link: #66bbff;
+  --td-blue: #2f6ea8;
+  --td-blue-hover: #245887;
+  --td-head-bg: #111111;
+  --td-head-text: #f3f4f6;
+}
+
+.td-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.td-title-row h2 {
+  margin: 0;
+  color: var(--td-text);
+  font-size: 1.55em;
+  font-weight: 400;
+  line-height: 1.25;
+}
+
+.td-problem-link {
+  color: var(--td-link);
+  text-decoration: none;
+}
+
+.td-problem-link:hover {
+  text-decoration: underline;
+}
+
+.td-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.td-ruler {
+  border: 0;
+  border-top: 1px solid var(--td-border);
+  margin: 8px 0 14px;
+}
+
+.td-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--td-border);
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.td-btn--xs {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.td-btn--ghost {
+  background: var(--td-bg);
+  background-image: none;
+  color: var(--td-text) !important;
+}
+
+.td-btn--ghost:hover:not(:disabled) {
+  background: var(--td-bg-muted);
+}
+
+.td-btn--primary {
+  border-color: var(--td-blue-hover);
+  background: var(--td-blue);
+  background-image: none;
+  color: #fff !important;
+}
+
+.td-btn--primary:hover:not(:disabled) {
+  background: var(--td-blue-hover);
+}
+
+.td-btn--warn {
+  border-color: #d4a106;
+  background: #fff8db;
+  background-image: none;
+  color: #7c5800 !important;
+}
+
+.vnoj-td[data-theme='dark'] .td-btn--warn {
+  border-color: #8a6d1b;
+  background: #332709;
+  background-image: none;
+  color: #fde68a !important;
+}
+
+.td-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.td-icon-del {
+  border: 0;
+  background: none;
+  background-image: none;
+  color: #c53030 !important;
+  cursor: pointer;
+  padding: 2px 5px;
+  font-size: 13px;
+}
+
+.vnoj-td[data-theme='dark'] .td-icon-del {
+  color: #f87171 !important;
+}
+
+.td-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--td-border);
+  border-radius: 3px;
+  font-size: 13px;
+}
+
+.td-alert[data-tone='success'] {
+  border-color: #9ae6b4;
+  background: #f0fff4;
+  color: #22543d;
+}
+
+.td-alert[data-tone='warning'] {
+  border-color: #facc15;
+  background: #fef9c3;
+  color: #713f12;
+}
+
+.td-alert[data-tone='error'] {
+  border-color: #feb2b2;
+  background: #fff5f5;
+  color: #742a2a;
+}
+
+.vnoj-td[data-theme='dark'] .td-alert[data-tone='success'] {
+  border-color: #276749;
+  background: #0d2b1c;
+  color: #9ae6b4;
+}
+
+.vnoj-td[data-theme='dark'] .td-alert[data-tone='warning'] {
+  border-color: #975a16;
+  background: #2f2408;
+  color: #fde68a;
+}
+
+.vnoj-td[data-theme='dark'] .td-alert[data-tone='error'] {
+  border-color: #9b2c2c;
+  background: #2d1212;
+  color: #feb2b2;
+}
+
+.td-alert__close {
+  border: 0;
+  background: none;
+  background-image: none;
+  color: inherit !important;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .td-loading {
@@ -740,27 +972,27 @@ async function rejudgeAll() {
   align-items: center;
   gap: 8px;
   padding: 28px;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-settings {
   width: 100%;
   border-collapse: collapse;
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--ui-bg);
+  border: 1px solid var(--td-border);
+  background: var(--td-bg);
 }
 
 .td-settings tr + tr {
-  border-top: 1px solid var(--ui-border);
+  border-top: 1px solid var(--td-border);
 }
 
 .td-settings th {
-  width: 210px;
+  width: 24%;
+  min-width: 150px;
+  max-width: 240px;
   padding: 10px 14px;
-  background: #231f20;
-  color: #f3f4f6;
+  background: var(--td-head-bg);
+  color: var(--td-head-text);
   font-size: 13px;
   font-weight: 600;
   text-align: center;
@@ -768,9 +1000,10 @@ async function rejudgeAll() {
 }
 
 .td-settings td {
-  padding: 10px 14px;
+  padding: 9px 14px;
   vertical-align: middle;
   font-size: 13px;
+  text-align: center;
 }
 
 .td-zip-row,
@@ -778,11 +1011,12 @@ async function rejudgeAll() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 10px;
 }
 
 .td-file-native {
-  font-size: 13px;
+  font-size: 12.5px;
   max-width: 100%;
 }
 
@@ -793,15 +1027,16 @@ async function rejudgeAll() {
 }
 
 .td-muted {
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
   font-size: 12.5px;
 }
 
 .td-link-btn {
   border: 0;
   background: none;
+  background-image: none;
   padding: 0;
-  color: #2563eb;
+  color: var(--td-link) !important;
   font-size: 12.5px;
   cursor: pointer;
   text-decoration: underline;
@@ -809,10 +1044,11 @@ async function rejudgeAll() {
 
 .td-file-manager {
   margin-top: 10px;
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  background: var(--ui-bg-muted);
+  border: 1px solid var(--td-border);
+  border-radius: 3px;
+  background: var(--td-bg-muted);
   padding: 8px 10px;
+  text-align: left;
 }
 
 .td-file-manager__bar {
@@ -838,9 +1074,9 @@ async function rejudgeAll() {
   justify-content: space-between;
   gap: 6px;
   padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--ui-bg);
-  border: 1px solid var(--ui-border);
+  border-radius: 3px;
+  background: var(--td-bg);
+  border: 1px solid var(--td-border);
   font-size: 12px;
 }
 
@@ -856,12 +1092,12 @@ async function rejudgeAll() {
 
 .td-select,
 .td-input {
-  height: 32px;
-  padding: 0 9px;
-  border: 1px solid var(--ui-border);
-  border-radius: 4px;
-  background: var(--ui-bg);
-  color: var(--ui-text);
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--td-border);
+  border-radius: 3px;
+  background: var(--td-bg);
+  color: var(--td-text);
   font-size: 13px;
 }
 
@@ -893,38 +1129,39 @@ async function rejudgeAll() {
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-limit-cell {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 4px;
 }
 
 .td-hint {
   font-size: 12px;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-advanced {
   margin-top: 8px;
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  background: var(--ui-bg);
+  border: 1px solid var(--td-border);
+  border-radius: 3px;
+  background: var(--td-bg);
 }
 
 .td-advanced summary {
   padding: 7px 12px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
   cursor: pointer;
 }
 
 .td-advanced__body {
   padding: 10px 12px 12px;
-  border-top: 1px solid var(--ui-border);
+  border-top: 1px solid var(--td-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -942,7 +1179,7 @@ async function rejudgeAll() {
   flex-direction: column;
   gap: 4px;
   font-size: 12.5px;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-adv-checks {
@@ -961,13 +1198,13 @@ async function rejudgeAll() {
 
 .td-save-full {
   width: 100%;
-  height: 36px;
-  margin: 10px 0 12px;
-  border: 0;
-  border-radius: 5px;
-  background: #2563eb;
+  height: 32px;
+  margin: 8px 0 12px;
+  border: 1px solid var(--td-blue-hover);
+  border-radius: 3px;
+  background: var(--td-blue);
   color: #fff;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   display: flex;
@@ -977,7 +1214,7 @@ async function rejudgeAll() {
 }
 
 .td-save-full:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: var(--td-blue-hover);
 }
 
 .td-save-full:disabled {
@@ -994,7 +1231,7 @@ async function rejudgeAll() {
   padding: 10px 14px;
   border: 1px solid #facc15;
   border-left: 4px solid #eab308;
-  border-radius: 5px;
+  border-radius: 3px;
   background: #fef9c3;
   color: #713f12;
   font-size: 13px;
@@ -1008,7 +1245,8 @@ async function rejudgeAll() {
 .td-notice__close {
   border: 0;
   background: none;
-  color: #854d0e;
+  background-image: none;
+  color: #854d0e !important;
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
@@ -1016,20 +1254,20 @@ async function rejudgeAll() {
 
 .td-table-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 6px;
   font-size: 12.5px;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-table-wrap {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  background: var(--ui-bg);
+  border: 1px solid var(--td-border);
+  background: var(--td-bg);
 }
 
 .td-case-table {
@@ -1041,8 +1279,8 @@ async function rejudgeAll() {
 
 .td-case-table thead th {
   padding: 8px 8px;
-  background: #231f20;
-  color: #f3f4f6;
+  background: var(--td-head-bg);
+  color: var(--td-head-text);
   font-weight: 600;
   text-align: center;
   white-space: nowrap;
@@ -1054,7 +1292,7 @@ async function rejudgeAll() {
 }
 
 .td-case-table tbody tr {
-  border-top: 1px solid var(--ui-border);
+  border-top: 1px solid var(--td-border);
 }
 
 .td-case-table tbody tr.is-batch-start {
@@ -1082,7 +1320,7 @@ async function rejudgeAll() {
 }
 
 .col-add { width: 34px; }
-.col-order { width: 52px; white-space: nowrap; cursor: grab; color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
+.col-order { width: 52px; white-space: nowrap; cursor: grab; color: var(--td-text-muted); font-variant-numeric: tabular-nums; }
 .col-type { width: 130px; }
 .col-file { min-width: 170px; }
 .col-points { width: 82px; }
@@ -1091,13 +1329,14 @@ async function rejudgeAll() {
 .td-grip {
   margin-right: 4px;
   font-weight: 700;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-add-btn {
   border: 0;
   background: none;
-  color: #2563eb;
+  background-image: none;
+  color: var(--td-link) !important;
   font-size: 16px;
   font-weight: 700;
   line-height: 1;
@@ -1106,18 +1345,18 @@ async function rejudgeAll() {
 }
 
 .td-add-btn--head {
-  color: #60a5fa;
+  color: #60a5fa !important;
 }
 
 .td-cell-select,
 .td-cell-input {
   width: 100%;
-  height: 29px;
+  height: 28px;
   padding: 0 6px;
-  border: 1px solid var(--ui-border);
-  border-radius: 4px;
-  background: var(--ui-bg);
-  color: var(--ui-text);
+  border: 1px solid var(--td-border);
+  border-radius: 3px;
+  background: var(--td-bg);
+  color: var(--td-text);
   font-size: 12.5px;
 }
 
@@ -1126,12 +1365,12 @@ async function rejudgeAll() {
 }
 
 .td-dash {
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-empty {
   padding: 22px;
-  color: var(--ui-text-muted);
+  color: var(--td-text-muted);
 }
 
 .td-bottom-actions {
@@ -1148,9 +1387,18 @@ async function rejudgeAll() {
   .td-settings td {
     display: block;
     width: 100%;
+    max-width: none;
   }
-  .td-settings th {
+  .td-settings th,
+  .td-settings td {
     text-align: left;
+  }
+  .td-zip-row,
+  .td-inline-group {
+    justify-content: flex-start;
+  }
+  .td-limit-cell {
+    align-items: flex-start;
   }
   .td-adv-grid {
     grid-template-columns: 1fr;

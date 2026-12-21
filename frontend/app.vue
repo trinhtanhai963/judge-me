@@ -4,7 +4,7 @@
 // SCSS, exactly as the Django site serves them.
 const { theme, stylesheet } = useTheme()
 const route = useRoute()
-const isAdmin = computed(() => route.path.startsWith('/admin'))
+const isAdmin = computed(() => route.meta.layout === 'admin')
 
 useHead(() => ({
   link: isAdmin.value ? [] : [{ rel: 'stylesheet', href: stylesheet.value }],

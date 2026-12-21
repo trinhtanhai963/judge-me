@@ -887,10 +887,10 @@ onMounted(() => {
 
 .acct-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   border-bottom: 1px solid var(--as-border);
-  overflow-x: auto;
 }
 
 .acct-tabs button {
@@ -900,8 +900,9 @@ onMounted(() => {
   border: 1px solid transparent;
   border-bottom: 0;
   border-radius: 4px 4px 0 0;
-  background: transparent;
-  color: var(--as-text-muted);
+  background: transparent !important;
+  background-image: none;
+  color: var(--as-text-muted) !important;
   font: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -910,15 +911,15 @@ onMounted(() => {
 }
 
 .acct-tabs button:hover {
-  color: var(--as-primary);
-  background: var(--as-bg-muted);
+  color: var(--as-primary) !important;
+  background: var(--as-bg-muted) !important;
 }
 
 .acct-tabs button.is-active {
-  background: var(--as-bg);
+  background: var(--as-bg) !important;
   border-color: var(--as-border);
   border-top: 2px solid var(--as-accent);
-  color: var(--as-primary);
+  color: var(--as-primary) !important;
   margin-bottom: -1px;
   padding-bottom: 1px;
 }

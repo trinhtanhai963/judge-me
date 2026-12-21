@@ -33,7 +33,7 @@ export default defineNuxtConfig({
   // CORS config added in FE-0.1.
   nitro: {
     devProxy: {
-      '/api': { target: 'http://localhost:8080/api', changeOrigin: true },
+      '/api/v1': { target: 'http://localhost:8080/api/v1', changeOrigin: true },
       '/sitemap.xml': { target: 'http://localhost:8080/sitemap.xml', changeOrigin: true },
       '/rss.xml': { target: 'http://localhost:8080/rss.xml', changeOrigin: true },
       // WebSocket is connected directly in dev by useJudgeStream.

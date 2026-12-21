@@ -77,8 +77,7 @@ const showEmail = computed(() => isSelf.value || me.value?.is_superuser === true
             <b>Số bài đã giải: {{ data?.solved_count ?? 0 }}</b>
           </div>
           <div>
-            <b class="semibold">Tổng điểm:</b>
-            <span :title="(u.performance_points ?? 0).toFixed(2)">
+            <b class="semibold">Tổng điểm:</b>&nbsp;<span :title="(u.performance_points ?? 0).toFixed(2)">
               {{ (u.performance_points ?? 0).toFixed(2) }}
             </span>
           </div>
@@ -173,6 +172,17 @@ const showEmail = computed(() => isSelf.value || me.value?.is_superuser === true
 .info-bar {
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.info-table {
+  width: auto !important;
+  min-width: 0 !important;
+}
+
+.info-table-text {
+  width: auto !important;
+  white-space: nowrap;
+  padding: 0 4px;
 }
 
 @media (max-width: 600px) {

@@ -18,41 +18,31 @@ interface NavItem {
   icon: string
   to: string
   exact?: boolean
+  addTo?: string
+  addLabel?: string
 }
 
-interface NavGroup {
-  label: string
-  items: NavItem[]
-}
+const defaultSection: NavItem = { label: 'Dashboard', icon: 'i-lucide-layout-dashboard', to: '/admin', exact: true }
 
-const defaultSection: NavItem = { label: 'Tổng quan', icon: 'i-lucide-layout-dashboard', to: '/admin', exact: true }
-
-const navGroups: NavGroup[] = [
-  {
-    label: 'Quản lý',
-    items: [
-      defaultSection,
-      { label: 'Bài tập', icon: 'i-lucide-box', to: '/admin/problems' },
-      { label: 'Kỳ thi', icon: 'i-lucide-trophy', to: '/admin/contests' },
-      { label: 'Bài nộp', icon: 'i-lucide-activity', to: '/admin/submissions' },
-      { label: 'Bài viết', icon: 'i-lucide-newspaper', to: '/admin/posts' },
-    ],
-  },
-  {
-    label: 'Hệ thống',
-    items: [
-      { label: 'Máy chấm', icon: 'i-lucide-server', to: '/admin/judges' },
-      { label: 'Người dùng', icon: 'i-lucide-users', to: '/admin/users' },
-      { label: 'Tổ chức', icon: 'i-lucide-building-2', to: '/admin/organizations' },
-      { label: 'Cài đặt', icon: 'i-lucide-settings', to: '/admin/settings' },
-    ],
-  },
+const navigation: NavItem[] = [
+  defaultSection,
+  { label: 'Bài tập', icon: 'i-lucide-box', to: '/admin/problems', addTo: '/admin/problems/create', addLabel: 'Thêm bài tập' },
+  { label: 'Import Polygon', icon: 'i-lucide-package-plus', to: '/admin/problems/polygon' },
+  { label: 'Bài nộp', icon: 'i-lucide-square-check', to: '/admin/submissions' },
+  { label: 'Kỳ thi', icon: 'i-lucide-trophy', to: '/admin/contests', addTo: '/admin/contests/create', addLabel: 'Thêm kỳ thi' },
+  { label: 'Máy chấm', icon: 'i-lucide-server', to: '/admin/judges' },
+  { label: 'Người dùng', icon: 'i-lucide-user', to: '/admin/users' },
+  { label: 'Tổ chức', icon: 'i-lucide-users', to: '/admin/organizations' },
+  { label: 'Bài viết', icon: 'i-lucide-newspaper', to: '/admin/posts' },
+  { label: 'Cài đặt', icon: 'i-lucide-settings', to: '/admin/settings' },
 ]
 
-const navigation = navGroups.flatMap((group) => group.items)
-
 function isActive(item: NavItem) {
-  return item.exact ? route.path === item.to : route.path.startsWith(item.to)
+  if (item.exact) return route.path === item.to
+  if (item.to === '/admin/problems') {
+    return route.path.startsWith('/admin/problems') && !route.path.startsWith('/admin/problems/polygon')
+  }
+  return route.path.startsWith(item.to)
 }
 
 const currentSection = computed<NavItem>(() => navigation.find((item) => isActive(item)) ?? defaultSection)
@@ -80,36 +70,28 @@ watch(() => route.fullPath, () => {
             <UIcon :name="mobileMenuOpen ? 'i-lucide-x' : 'i-lucide-menu'" class="size-4" />
           </button>
 
-          <NuxtLink to="/admin" class="admin-topbar__logo" title="Trang quản trị">
-            <img src="/logo.svg" alt="judge-me" width="118" height="36" />
+          <NuxtLink to="/" class="admin-topbar__brand" title="Về trang chính">
+            <span class="admin-topbar__brand-mark" aria-hidden="true">
+              <UIcon name="i-lucide-globe" class="size-3.5" />
+            </span>
+            <span>judge-me</span>
           </NuxtLink>
 
-          <span class="admin-topbar__divider" aria-hidden="true" />
+          <NuxtLink to="/admin" class="admin-topbar__tab" :class="{ 'is-active': route.path === '/admin' }">
+            <UIcon name="i-lucide-layout-dashboard" class="size-3.5" />
+            <span>Dashboard</span>
+          </NuxtLink>
 
-          <div class="admin-topbar__section">
-            <span class="admin-topbar__scope">Quản trị</span>
-            <span class="admin-topbar__sep">/</span>
-            <span class="admin-topbar__current">{{ currentSection.label }}</span>
-          </div>
+          <span v-if="route.path !== '/admin'" class="admin-topbar__crumb">
+            <span>›</span>
+            <span>{{ currentSection.label }}</span>
+          </span>
         </div>
 
         <div class="admin-topbar__right">
-          <UButton
-            to="/admin/problems/create"
-            icon="i-lucide-plus"
-            size="xs"
-            label="Tạo bài tập"
-            class="admin-topbar__create"
-          />
-
-          <NuxtLink
-            to="/"
-            class="admin-topbar__btn"
-            title="Về trang chính"
-          >
-            <UIcon name="i-lucide-home" class="size-3.5" />
-            <span>Trang chính</span>
-          </NuxtLink>
+          <div v-if="user?.username" class="admin-topbar__welcome">
+            Chào mừng, <strong>{{ displayName || user.username }}</strong>.
+          </div>
 
           <button
             type="button"
@@ -117,14 +99,18 @@ watch(() => route.fullPath, () => {
             :title="theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'"
             @click="toggleTheme"
           >
-            <UIcon :name="theme === 'dark' ? 'i-lucide-sun' : 'i-lucide-moon'" class="size-4" />
-            <span>{{ theme === 'dark' ? 'Sáng' : 'Tối' }}</span>
+            <UIcon :name="theme === 'dark' ? 'i-lucide-sun' : 'i-lucide-moon'" class="size-3.5" />
+            <span class="admin-topbar__btn-label">{{ theme === 'dark' ? 'Sáng' : 'Tối' }}</span>
           </button>
 
-          <div v-if="user?.username" class="admin-topbar__user">
-            <UIcon name="i-lucide-user" class="size-3.5" />
-            <span>{{ displayName || user.username }}</span>
-          </div>
+          <NuxtLink
+            to="/"
+            class="admin-topbar__btn"
+            title="Xem trang chính"
+          >
+            <UIcon name="i-lucide-external-link" class="size-3.5" />
+            <span class="admin-topbar__btn-label">Trang chính</span>
+          </NuxtLink>
         </div>
       </header>
 
@@ -154,19 +140,24 @@ watch(() => route.fullPath, () => {
           </div>
 
           <nav class="admin-sidebar__nav">
-            <div v-for="group in navGroups" :key="group.label" class="admin-nav-group">
-              <div class="admin-nav-group__label">
-                {{ group.label }}
-              </div>
-              <NuxtLink
-                v-for="item in group.items"
-                :key="item.to"
-                :to="item.to"
-                class="admin-nav-item"
-                :class="{ 'is-active': isActive(item) }"
-              >
+            <div
+              v-for="item in navigation"
+              :key="item.to"
+              class="admin-nav-row"
+              :class="{ 'is-active': isActive(item) }"
+            >
+              <NuxtLink :to="item.to" class="admin-nav-item">
                 <UIcon :name="item.icon" class="admin-nav-item__icon" />
                 <span>{{ item.label }}</span>
+              </NuxtLink>
+              <NuxtLink
+                v-if="item.addTo"
+                :to="item.addTo"
+                class="admin-nav-add"
+                :title="item.addLabel || `Thêm ${item.label}`"
+                :aria-label="item.addLabel || `Thêm ${item.label}`"
+              >
+                +
               </NuxtLink>
             </div>
           </nav>
@@ -183,6 +174,7 @@ watch(() => route.fullPath, () => {
 </template>
 
 <style>
+@layer theme, base, components, utilities;
 @import "tailwindcss/theme" layer(theme);
 @import "tailwindcss/utilities" layer(utilities);
 @import "@nuxt/ui";
@@ -226,27 +218,31 @@ body {
 }
 
 .admin-shell {
-  --ui-radius: 0.25rem;
-  --ui-primary: #1958c1;
+  --ui-radius: 0.125rem;
+  --ui-primary: #0076a3;
   --ui-bg: #ffffff;
-  --ui-bg-muted: #f8f8f8;
-  --ui-bg-elevated: #eeeeee;
-  --ui-border: #cccccc;
-  --ui-border-muted: #e2e2e2;
-  --ui-border-accented: #aaaaaa;
-  --ui-text: #231f20;
+  --ui-bg-muted: #f7f7f7;
+  --ui-bg-elevated: #efefef;
+  --ui-border: #d9d9d9;
+  --ui-border-muted: #e6e6e6;
+  --ui-border-accented: #bdbdbd;
+  --ui-text: #333333;
   --ui-text-highlighted: #111111;
-  --ui-text-muted: #555555;
-  --ui-text-dimmed: #808080;
-  --ui-success: #173;
-  --ui-warning: #863;
-  --ui-error: #944;
-  --color-primary-500: #1958c1;
-  --color-primary-600: #0645ad;
-  --adm-canvas: #eeeeee;
-  --adm-sidebar-bg: #f8f8f8;
-  --adm-sidebar-active-bg: #ffffff;
-  --adm-accent: #faa700;
+  --ui-text-muted: #666666;
+  --ui-text-dimmed: #888888;
+  --ui-success: #1b6e35;
+  --ui-warning: #8a5a00;
+  --ui-error: #a52828;
+  --color-primary-500: #0076a3;
+  --color-primary-600: #006086;
+  --adm-canvas: #f0f0f0;
+  --adm-chrome-bg: #222222;
+  --adm-chrome-hover: #333333;
+  --adm-chrome-border: #111111;
+  --adm-chrome-text: #cccccc;
+  --adm-active: #0076a3;
+  --adm-bar-h: 34px;
+  --adm-rail-w: 168px;
 
   display: flex;
   flex-direction: column;
@@ -255,34 +251,36 @@ body {
   background: var(--adm-canvas);
   color: var(--ui-text);
   font-family: 'Source Sans Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  font-size: 14.5px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 .admin-shell[data-theme='dark'] {
-  --ui-primary: #66bbff;
-  --ui-bg: #181818;
-  --ui-bg-muted: #222222;
-  --ui-bg-elevated: #2a2a2a;
-  --ui-border: #3b3b3b;
+  --ui-primary: #4db4e0;
+  --ui-bg: #1e1e1e;
+  --ui-bg-muted: #262626;
+  --ui-bg-elevated: #2e2e2e;
+  --ui-border: #383838;
   --ui-border-muted: #2c2c2c;
-  --ui-border-accented: #555555;
-  --ui-text: #eeeeee;
-  --ui-text-highlighted: #f8f8f8;
-  --ui-text-muted: #aaaaaa;
+  --ui-border-accented: #505050;
+  --ui-text: #e0e0e0;
+  --ui-text-highlighted: #f5f5f5;
+  --ui-text-muted: #a3a3a3;
   --ui-text-dimmed: #808080;
   --ui-success: #6f8;
   --ui-warning: #fd6;
   --ui-error: #f99;
-  --color-primary-500: #4da3ff;
-  --color-primary-600: #66bbff;
-  --adm-canvas: #0f0f0f;
-  --adm-sidebar-bg: #1c1c1c;
-  --adm-sidebar-active-bg: #262626;
-  --adm-accent: #faa700;
+  --color-primary-500: #2a9fd0;
+  --color-primary-600: #4db4e0;
+  --adm-canvas: #141414;
+  --adm-chrome-bg: #181818;
+  --adm-chrome-hover: #2c2c2c;
+  --adm-chrome-border: #0e0e0e;
+  --adm-chrome-text: #cfcfcf;
+  --adm-active: #0076a3;
 }
 
-/* Classic VNOJ dark topbar (#231f20 / #181818) — admin-only controls */
+/* WPAdmin-style compact dark top bar (34px) */
 .admin-topbar {
   position: sticky;
   top: 0;
@@ -290,23 +288,18 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  height: 46px;
-  padding: 0 16px;
-  background: #231f20;
-  border-bottom: 1px solid #111111;
-  color: #dddddd;
-}
-
-.admin-shell[data-theme='dark'] .admin-topbar {
-  background: #181818;
-  border-bottom-color: #3b3b3b;
+  gap: 8px;
+  height: var(--adm-bar-h);
+  padding: 0 12px 0 0;
+  background: var(--adm-chrome-bg);
+  border-bottom: 1px solid var(--adm-chrome-border);
+  color: var(--adm-chrome-text);
+  font-size: 12.5px;
 }
 
 .admin-topbar__left {
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
   height: 100%;
 }
@@ -315,63 +308,71 @@ body {
   display: none;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  padding: 6px;
-  color: #dddddd;
+  width: 34px;
+  height: var(--adm-bar-h);
+  color: #e5e5e5;
   flex-shrink: 0;
 }
 
 .admin-topbar__burger:hover {
-  background: rgb(255 255 255 / 10%);
+  background: var(--adm-chrome-hover);
 }
 
-.admin-topbar__logo {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.admin-topbar__logo img {
-  display: block;
-}
-
-.admin-topbar__divider {
-  width: 1px;
-  height: 22px;
-  background: rgb(255 255 255 / 18%);
-  flex-shrink: 0;
-}
-
-.admin-topbar__section {
+.admin-topbar__brand {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  width: var(--adm-rail-w);
   height: 100%;
-  padding: 0 4px;
+  padding: 0 12px;
+  color: #f3f3f3;
   font-size: 13.5px;
+  font-weight: 600;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
 }
 
-.admin-topbar__scope {
+.admin-topbar__brand:hover {
+  background: var(--adm-chrome-hover);
+}
+
+.admin-topbar__brand-mark {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  color: #9ecae1;
+}
+
+.admin-topbar__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 100%;
-  color: #ffffff;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  box-shadow: inset 0 -3px 0 var(--adm-accent);
-}
-
-.admin-topbar__sep {
-  color: rgb(255 255 255 / 35%);
-}
-
-.admin-topbar__current {
-  color: #eeeeee;
+  padding: 0 12px;
+  color: var(--adm-chrome-text);
+  font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
+  border-right: 1px solid rgb(255 255 255 / 8%);
+}
+
+.admin-topbar__tab:hover {
+  background: var(--adm-chrome-hover);
+  color: #ffffff;
+}
+
+.admin-topbar__tab.is-active {
+  background: var(--adm-active);
+  color: #ffffff;
+}
+
+.admin-topbar__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  color: #b5b5b5;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -379,36 +380,46 @@ body {
 .admin-topbar__right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
-.admin-topbar__btn,
-.admin-topbar__user {
+.admin-topbar__welcome {
+  color: #d0d0d0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.admin-topbar__welcome strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.admin-topbar__btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid rgb(255 255 255 / 18%);
-  border-radius: 4px;
-  background: rgb(255 255 255 / 6%);
-  color: #eeeeee;
-  font-size: 13px;
-  font-weight: 600;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 2px;
+  color: #d0d0d0;
+  font-size: 12px;
   white-space: nowrap;
 }
 
 .admin-topbar__btn:hover {
-  background: rgb(255 255 255 / 14%);
+  background: var(--adm-chrome-hover);
   color: #ffffff;
 }
 
-.admin-topbar__user {
-  cursor: default;
+.admin-topbar__btn:focus-visible,
+.admin-nav-item:focus-visible,
+.admin-nav-add:focus-visible {
+  outline: 2px solid #4db4e0;
+  outline-offset: -2px;
 }
 
-/* Body split: vertical sidebar + fluid content */
+/* Body split: narrow dark left rail + light-gray workspace */
 .admin-body {
   display: flex;
   flex: 1;
@@ -417,34 +428,33 @@ body {
 
 .admin-backdrop {
   position: fixed;
-  inset: 46px 0 0;
+  inset: var(--adm-bar-h) 0 0;
   z-index: 35;
   background: rgb(0 0 0 / 45%);
 }
 
-/* Left vertical sidebar in VNOJ flat style */
 .admin-sidebar {
   position: sticky;
-  top: 46px;
+  top: var(--adm-bar-h);
   z-index: 36;
   display: flex;
   flex-direction: column;
-  width: 228px;
-  height: calc(100vh - 46px);
+  width: var(--adm-rail-w);
+  height: calc(100vh - var(--adm-bar-h));
   flex-shrink: 0;
-  background: var(--adm-sidebar-bg);
-  border-right: 1px solid var(--ui-border);
+  background: var(--adm-chrome-bg);
+  border-right: 1px solid var(--adm-chrome-border);
 }
 
 .admin-sidebar__mobile-head {
   display: none;
   align-items: center;
   justify-content: space-between;
-  height: 44px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--ui-border);
-  color: var(--ui-text-highlighted);
-  font-size: 13px;
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
+  color: #f0f0f0;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -454,78 +464,84 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 3px;
-  color: var(--ui-text-muted);
+  width: 26px;
+  height: 26px;
+  border-radius: 2px;
+  color: #cccccc;
 }
 
 .admin-sidebar__close:hover {
-  background: var(--ui-bg-elevated);
-  color: var(--ui-text-highlighted);
+  background: var(--adm-chrome-hover);
+  color: #ffffff;
 }
 
 .admin-sidebar__nav {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 10px;
+  padding: 6px 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
 }
 
-.admin-nav-group {
+.admin-nav-row {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  min-height: 32px;
+  color: var(--adm-chrome-text);
+  border-bottom: 1px solid rgb(255 255 255 / 4%);
 }
 
-.admin-nav-group__label {
-  padding: 0 10px 5px;
-  color: var(--ui-text-dimmed);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+.admin-nav-row:hover {
+  background: var(--adm-chrome-hover);
+  color: #ffffff;
+}
+
+.admin-nav-row.is-active {
+  background: var(--adm-active);
+  color: #ffffff;
 }
 
 .admin-nav-item {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
-  height: 36px;
-  padding: 0 11px;
-  border-left: 3px solid transparent;
-  border-radius: 3px;
-  color: var(--ui-text-muted);
-  font-size: 14px;
-  font-weight: 600;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px 7px 12px;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
   white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-nav-row.is-active .admin-nav-item {
+  font-weight: 600;
 }
 
 .admin-nav-item__icon {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
-  opacity: 0.85;
+  opacity: 0.88;
 }
 
-.admin-nav-item:hover {
-  background: var(--ui-bg-elevated);
-  color: var(--ui-text-highlighted);
-}
-
-.admin-nav-item.is-active {
-  border-left-color: var(--adm-accent);
-  background: var(--adm-sidebar-active-bg);
-  color: var(--ui-primary);
+.admin-nav-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 32px;
+  color: rgb(255 255 255 / 60%);
+  font-size: 14px;
   font-weight: 700;
+  flex-shrink: 0;
 }
 
-.admin-nav-item.is-active .admin-nav-item__icon {
-  opacity: 1;
+.admin-nav-add:hover {
+  background: rgb(255 255 255 / 12%);
+  color: #ffffff;
 }
 
 /* Main workspace */
@@ -533,14 +549,14 @@ body {
   flex: 1;
   width: 100%;
   min-width: 0;
-  padding: 20px 24px 36px;
-  background: var(--ui-bg);
+  padding: 16px 20px 32px;
+  background: var(--adm-canvas);
 }
 
 .admin-main__inner {
   width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
+  max-width: 1180px;
+  margin: 0;
 }
 
 /* Shared VNOJ-harmonized admin primitives (.adm-*) */
@@ -554,63 +570,66 @@ body {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--ui-border);
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--ui-bg);
 }
 
 .adm-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg-muted);
-  padding: 10px 14px;
+  padding: 7px 12px;
 }
 
 .adm-card-head h2,
 .adm-card-head h3 {
   margin: 0;
   color: var(--ui-text-highlighted);
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1.3;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 .adm-card-head p {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   color: var(--ui-text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .adm-card-body {
-  padding: 14px 16px;
+  padding: 12px;
 }
 
 .adm-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg-muted);
-  padding: 10px 14px;
+  padding: 7px 12px;
 }
 
 .adm-search {
-  width: min(300px, 100%);
+  width: min(280px, 100%);
 }
 
 .adm-select {
-  height: 32px;
+  height: 28px;
   border: 1px solid var(--ui-border);
-  border-radius: 4px;
+  border-radius: 2px;
   outline: 0;
   background: var(--ui-bg);
-  padding: 0 10px;
+  padding: 0 8px;
   color: var(--ui-text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
 }
 
 .adm-select:focus {
@@ -640,24 +659,26 @@ body {
 .adm-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 12.5px;
 }
 
 .adm-table th {
-  height: 36px;
+  height: 30px;
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg-elevated);
-  padding: 0 12px;
+  padding: 0 10px;
   color: var(--ui-text-highlighted);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
   text-align: left;
   white-space: nowrap;
 }
 
 .adm-table td {
   border-top: 1px solid var(--ui-border-muted);
-  padding: 9px 12px;
+  padding: 6px 10px;
   color: var(--ui-text);
   vertical-align: middle;
 }
@@ -870,18 +891,29 @@ body {
     display: inline-flex;
   }
 
+  .admin-topbar__brand {
+    width: auto;
+    padding: 0 10px 0 4px;
+  }
+
   .admin-sidebar {
     position: fixed;
     left: 0;
-    top: 46px;
-    height: calc(100vh - 46px);
+    top: var(--adm-bar-h);
+    width: 210px;
+    height: calc(100vh - var(--adm-bar-h));
     transform: translateX(-100%);
-    transition: transform 180ms ease;
-    box-shadow: 4px 0 20px rgb(0 0 0 / 24%);
+    visibility: hidden;
+    pointer-events: none;
+    box-shadow: none;
+    transition: transform 180ms ease, visibility 180ms ease;
   }
 
   .admin-sidebar.is-open {
     transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    box-shadow: 4px 0 20px rgb(0 0 0 / 28%);
   }
 
   .admin-sidebar__mobile-head {
@@ -898,15 +930,14 @@ body {
 }
 
 @media (max-width: 767px) {
-  .admin-topbar__divider,
-  .admin-topbar__section,
-  .admin-topbar__user,
-  .admin-topbar__create {
+  .admin-topbar__crumb,
+  .admin-topbar__welcome,
+  .admin-topbar__btn-label {
     display: none;
   }
 
   .admin-main {
-    padding: 16px 14px 28px;
+    padding: 12px 12px 24px;
   }
 
   .adm-form-grid {

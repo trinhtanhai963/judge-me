@@ -69,7 +69,7 @@ watch(isLoggedIn, (logged) => {
 /** `nav_tab` in the original: the top-level key highlighted for the section. */
 const navTab = computed(() => {
   const p = route.path
-  if (p.startsWith('/problems')) return 'problems'
+  if (p.startsWith('/problems') || (p.startsWith('/admin/problems/') && p.endsWith('/testdata'))) return 'problems'
   if (p.startsWith('/submissions')) return 'submit'
   if (p.startsWith('/users') || p.startsWith('/user/')) return 'user'
   if (p.startsWith('/contests') || p.startsWith('/contest/')) return 'contest'
@@ -323,6 +323,14 @@ async function onLogout() {
 </template>
 
 <style scoped>
+.anon {
+  color: #c8c8c8;
+}
+
+.anon a {
+  color: #fff;
+}
+
 .nav-notif-badge {
   display: inline-block;
   margin-left: 3px;

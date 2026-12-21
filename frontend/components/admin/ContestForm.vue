@@ -372,14 +372,14 @@ async function save() {
 .cf-card h3 { margin: 0 0 14px; color: var(--ui-text-highlighted); font-size: 15px; font-weight: 600; }
 .cf-card__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .cf-card__head h3 { margin: 0; }
-.cf-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.cf-grid { display: grid; align-items: end; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 .cf-block { margin-top: 12px; }
 .cf-checks { display: flex; flex-wrap: wrap; gap: 16px; margin: 6px 0 12px; color: var(--ui-text); font-size: 13.5px; }
 .cf-checks label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .cf-note { margin: 10px 0 0; color: var(--ui-text-muted); font-size: 12.5px; }
 .cf-select {
   width: 100%;
-  height: 34px;
+  height: 32px;
   border: 1px solid var(--ui-border-accented);
   border-radius: 6px;
   outline: none;

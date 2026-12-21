@@ -46,4 +46,27 @@
 #page-container {
   min-height: 100vh;
 }
+
+#page-container footer {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 40px;
+  padding: 0 10px 8px;
+  line-height: 1.4;
+}
+
+@media (max-width: 600px) {
+  #page-container {
+    padding-bottom: 64px;
+  }
+
+  #page-container footer {
+    font-size: 12.5px;
+    padding: 8px 10px 10px;
+  }
+
+  #footer-content br {
+    display: none;
+  }
+}
 </style>

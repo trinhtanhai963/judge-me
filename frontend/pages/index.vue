@@ -49,7 +49,7 @@ function excerpt(summary: string, content: string) {
     <div id="blog-container">
       <div class="blog-content sidebox">
         <div class="home-feed-header">
-          <h3>Bảng tin <i class="fa fa-info-circle"></i></h3>
+          <h3>Bảng tin&nbsp;<i class="fa fa-info-circle"></i></h3>
           <NuxtLink v-if="user?.is_staff" to="/admin/posts" class="home-manage-posts">
             <i class="fa fa-pencil-square-o"></i> Quản lý bài viết
           </NuxtLink>
