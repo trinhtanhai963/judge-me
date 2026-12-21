@@ -17,8 +17,6 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    volumes:
-      - ${REDIS_DATA_DIR:-/opt/judge-me/redis}:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -26,7 +24,7 @@ services:
       retries: 20
 
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:3-alpine
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-judgeme}
@@ -44,11 +42,9 @@ services:
     command: ["/usr/local/bin/migrate", "up"]
     environment:
       DB_HOST: db
-      DB_PORT: 5432
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       DB_NAME: ${DB_NAME:-vnoj}
-      DB_SSLMODE: disable
     depends_on:
       db:
         condition: service_healthy
@@ -60,13 +56,10 @@ services:
     environment:
       APP_ENV: production
       DB_HOST: db
-      DB_PORT: 5432
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       DB_NAME: ${DB_NAME:-vnoj}
-      DB_SSLMODE: disable
       REDIS_HOST: redis
-      REDIS_PORT: 6379
       RABBITMQ_URI: amqp://${RABBITMQ_USER:-judgeme}:${RABBITMQ_PASS:?RABBITMQ_PASS must be set}@rabbitmq:5672/
       STORAGE_BASE_PATH: /problems
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
@@ -78,8 +71,6 @@ services:
     volumes:
       - ${PROBLEMS_DIR:-/opt/judge-me/problems}:/problems
     depends_on:
-      db:
-        condition: service_healthy
       redis:
         condition: service_healthy
       rabbitmq:
@@ -117,6 +108,10 @@ services:
 configs:
   nginx_conf:
     content: |
+      map $$http_x_forwarded_proto $$forwarded_proto {
+        default $$http_x_forwarded_proto;
+        ""      $$scheme;
+      }
       server {
         listen 80;
         client_max_body_size 132m;
@@ -124,7 +119,7 @@ configs:
         proxy_set_header Host $$http_host;
         proxy_set_header X-Real-IP $$remote_addr;
         proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $$scheme;
+        proxy_set_header X-Forwarded-Proto $$forwarded_proto;
         location ^~ /ws/ {
           proxy_pass http://api:8080;
           proxy_set_header Upgrade $$http_upgrade;
@@ -132,7 +127,7 @@ configs:
           proxy_set_header Host $$http_host;
           proxy_set_header X-Real-IP $$remote_addr;
           proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Proto $$scheme;
+          proxy_set_header X-Forwarded-Proto $$forwarded_proto;
           proxy_read_timeout 3600s;
         }
         location ~ ^/(api/|s/|health$|sitemap\.xml$|rss\.xml$) { proxy_pass http://api:8080; proxy_read_timeout 120s; }
